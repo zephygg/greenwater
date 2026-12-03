@@ -4,6 +4,10 @@ export type Reading = {
   humidity: number;
   moisture: number;
   light: number;
+  waterTemp: number;
+  waterPh: number;
+  dissolvedOxygen: number;
+  ammonia: number;
 };
 
 export type Device = {
@@ -27,11 +31,24 @@ export type Settings = {
   humidityHigh: number;
   moistureLow: number;
   waterTempTarget: number;
+  phLow: number;
+  phHigh: number;
+  oxygenLow: number;
+  ammoniaHigh: number;
 };
+
+export type OutlierParameter =
+  | "Air temperature"
+  | "Humidity"
+  | "Soil moisture"
+  | "Water temperature"
+  | "Water pH"
+  | "Dissolved oxygen"
+  | "Ammonia";
 
 export type Outlier = {
   recordedAt: string;
-  parameter: "Air temperature" | "Humidity" | "Soil moisture";
+  parameter: OutlierParameter;
   value: number;
   unit: string;
   note: string;
