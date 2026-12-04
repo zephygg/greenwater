@@ -1,5 +1,6 @@
 "use client";
 
+import { WATER_TEMP_BAND } from "@/data/ranges";
 import { useGreenhouse } from "./provider";
 
 export function ProfileScreen() {
@@ -11,6 +12,9 @@ export function ProfileScreen() {
   const spanDays =
     oldest && newest ? Math.round((new Date(newest).getTime() - new Date(oldest).getTime()) / 86_400_000) : 0;
 
+  const waterLow = Number((settings.waterTempTarget - WATER_TEMP_BAND).toFixed(1));
+  const waterHigh = Number((settings.waterTempTarget + WATER_TEMP_BAND).toFixed(1));
+
   const rows = [
     ["Greenhouse", settings.greenhouseName],
     ["Language", settings.locale],
@@ -18,15 +22,18 @@ export function ProfileScreen() {
     ["Air range", `${settings.airTempLow}–${settings.airTempHigh} °C`],
     ["Humidity high", `${settings.humidityHigh}%`],
     ["Soil moisture low", `${settings.moistureLow}%`],
-    ["Water target", `${settings.waterTempTarget} °C`],
-    ["History", `${history.length} readings, ${spanDays} days`],
+    ["Water target", `${settings.waterTempTarget} °C (${waterLow}–${waterHigh} °C)`],
+    ["Water pH range", `${settings.phLow}–${settings.phHigh} pH`],
+    ["Dissolved O₂ low", `${settings.oxygenLow} mg/L`],
+    ["Ammonia high", `${settings.ammoniaHigh} mg/L`],
+    ["History", `${history.length} readings across 8 sensors, ${spanDays} days`],
     ["Database", source === "supabase" ? "Supabase" : "Sample data"],
   ];
 
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        These values come from the settings row. The language is stored, and translating the screens comes later.
+        These values come from the settings row for this greenhouse.
       </p>
       <dl className="rounded-3xl bg-card ring-1 ring-border">
         {rows.map(([label, value]) => (
@@ -38,7 +45,7 @@ export function ProfileScreen() {
       </dl>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {source === "supabase"
-          ? "Change greenhouse_name or a range in the Supabase settings table, then refresh."
+          ? "Change greenhouse_name or a threshold in the Supabase settings table and the screen updates automatically."
           : "Connect Supabase and this list follows the settings table instead of the sample."}
       </p>
     </div>

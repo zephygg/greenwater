@@ -1,22 +1,20 @@
 # AquaHydro — design
 
-Week 2 of the Smart Greenhouse plan. This file is the style, the screen list, the data picture, and the tool choice. The clickable walkthrough is the app itself: every screen below opens from the phone navigation.
-
-The course plan asks for a Figma link. There is no Figma account on this project, so the same screens are linked in the running app. Open the app and follow the four walks at the bottom of this file.
+Week 2 of the Smart Greenhouse plan, updated to reflect the full 8-sensor aquaponics data picture. This file is the style, the screen list, the data picture, and the tool choice. The clickable walkthrough is the app itself: every screen below opens from the phone navigation.
 
 ## Style
 
 The user glances at a phone in a greenhouse and in a dim shed. The screen is dark, the numbers are large, and a warning is amber so it stands out from the plants and the water.
 
-The logo is a small greenhouse frame with a water line and two fish. It is the mark on the door screen and in the side bar.
+The logo is a small greenhouse frame with a water line and two fish. It is the mark on the login screen and in the side bar.
 
 | Role | Color | Where |
 | --- | --- | --- |
 | Night green | `#0e1712` | Background |
 | Card | `#16221b` | Panels |
 | Mist | `#eaf2ed` | Text |
-| Water | `#4fb3a9` | Buttons and the main line |
-| Leaf | `#9ed968` | The name and the plant marks |
+| Water | `#4fb3a9` | Buttons and primary chart lines |
+| Leaf | `#9ed968` | Brand mark, nominal badges, plant & pH accents |
 | Amber | `#e8a33d` | Anything outside the safe range |
 
 Space Grotesk is the face for the name and the big numbers. Inter is the face for notes. The same colors and the same two faces are on every screen.
@@ -25,63 +23,59 @@ Space Grotesk is the face for the name and the big numbers. Inter is the face fo
 
 | Screen | How you open it | What the farmer sees |
 | --- | --- | --- |
-| Login | The first screen | The name, the logo, and **Open the greenhouse**. Accounts come in a later week. |
-| Dashboard | Home | Air, humidity, soil, light, the time of the reading, and the air chart. |
-| Devices | Devices | Irrigation, ventilation, lights, the heater, and the feeder, each on or off. |
-| History | **History** on the dashboard | Air and humidity for a day or a week, then the rows. |
-| Alerts | Alerts | Readings outside the ranges, including 45 °C and 92% humidity. |
-| Care | Care | The extra feature: whether the fish were fed today, and the stored meals. Short notes sit under the log. |
-| Settings | Settings | The name, the language, the units, the ranges, and how long the history is. |
+| Login | The first screen (`/`) | Email & password sign-in for Marina (`AquaHydro`) or Arman (`North Bed`), with wrong-password feedback. |
+| Dashboard | Home (`/monitor`) | 8 sensors split into **Climate & Grow Bed** (`Air`, `Humidity`, `Soil`, `Light`) and **Ranchu Tank & Water Loop** (`Water`, `Water pH`, `Oxygen`, `Ammonia`), plus VPD, dew point, compliance %, and an 8-day trend chart with Min/Avg/Max/Swing stats. |
+| Devices | Devices (`/devices`) | Five interactive switches (`Irrigation`, `Ventilation`, `Grow lights`, `Water heater`, `Feeder`) with active count and instant database sync. |
+| History | **History** on the dashboard (`/history`) | Day (24h) or Week (7d) filter, Climate / Water tabs, 7 sensor charts with Min/Avg/Max/Swing statistics, and an 8-sensor table. |
+| Alerts | Alerts (`/alerts`) | Outlier summary metrics and cards for readings outside safe ranges (including 45 °C air, 92% humidity, warm water, low O₂, and high ammonia). |
+| Care | Care (`/care`) | Extra feature: whether the fish were fed today, meal & gram statistics, live tank ammonia check, feeding log, and care tips. |
+| Settings | Settings (`/settings`) | Greenhouse name, language, units, climate and water-loop thresholds, history span, and active data source. |
 
 ## Data
 
-One greenhouse. History is not a separate table. It is every row in `readings`. The newest row is what the dashboard shows now.
+Each farmer account owns one greenhouse (`greenhouse_id`). History is every row in `readings` for that greenhouse, ordered by `recorded_at`; the newest row is what the dashboard shows now.
 
 ```mermaid
 flowchart LR
-  screens["Screens"] --> api["Data layer /api/greenhouse"]
-  api --> db["Supabase"]
+  screens["Screens (Provider)"] --> login["POST /api/login"]
+  screens --> read["GET /api/greenhouse"]
+  screens --> write["POST /api/devices"]
+  login --> db["Supabase (src/data/supabase.ts)"]
+  read --> db
+  write --> db
+  db --> users["users"]
   db --> settings["settings"]
   db --> devices["devices"]
-  db --> readings["readings"]
+  db --> readings["readings (8 sensors)"]
   db --> feedings["feedings"]
 ```
 
 | Table | What it holds |
 | --- | --- |
-| `settings` | One row: name, language, units, air range, humidity high, soil low, water target |
-| `devices` | One row per switch, with on or off |
-| `readings` | One row per sample: air °C, humidity %, soil %, light, and the time |
-| `feedings` | One row per meal: time, grams, and a short note |
+| `users` | Account email, farmer name, SHA-256 password hash, and `greenhouse_id` |
+| `settings` | One row per greenhouse: name, locale, units, air/humidity/soil thresholds, and water-loop targets (`water_temp_target`, `ph_low`, `ph_high`, `oxygen_low`, `ammonia_high`) |
+| `devices` | One row per switch (`greenhouse_id`, `id`, `name`, `is_on`, `position`) |
+| `readings` | One row per sample: `air_temp`, `humidity`, `moisture`, `light`, `water_temp`, `water_ph`, `dissolved_oxygen`, `ammonia`, and `recorded_at` |
+| `feedings` | One row per meal: `fed_at`, `grams`, and `note` |
 
-Screens never talk to Supabase. They ask `/api/greenhouse`. Only `src/data/supabase.ts` connects. The keys stay in `.env.local`.
+Screens never talk to Supabase directly. Only `src/data/supabase.ts` connects using keys stored in `.env.local`.
 
-### When the farmer presses Water
+### When the farmer presses Water (Irrigation)
 
-Irrigation is the water control.
-
-This week the button does not write. The Devices screen reads `is_on` from the `devices` table. To change it in the defense, edit that cell in the Supabase table editor and press Refresh. The pill follows the row.
-
-The later path, when control is built, is the same road with a write added:
-
-1. The farmer presses Irrigation.
-2. The screen asks the data layer for the new on or off.
-3. The data layer writes `devices.is_on` for the irrigation row.
-4. The screen reads that row again and shows On or Off.
-
-Nothing else is written. A feeding is a different table. A reading is a different table.
+1. The farmer presses **Irrigation** on Devices.
+2. The screen sends `POST /api/devices` with `{ id: "irrigation", on: true }`.
+3. The server checks the signed session cookie, updates `devices.is_on` for that `greenhouse_id` in Supabase, and reloads the greenhouse rows.
+4. The screen displays **On** and confirms **Saved**.
 
 ## Stack
 
-- **Next.js, React, and TypeScript.** The phone screens and the data request live in one project. The farmer opens it in the phone browser, and the same screens are packed into `AquaHydro.apk`.
-- **Supabase.** The brief asks for Firebase or Supabase. The data is rows, and the Supabase table editor is the console the defense asks you to open.
-- **Tailwind.** One set of colors and type, so a screen does not drift into a different style.
+- **Next.js, React, and TypeScript.** Phone screens and server API routes live in one codebase, and static export packs into `AquaHydro.apk` via Capacitor.
+- **Supabase.** Postgres tables with Row Level Security and a Table Editor ideal for live classroom defenses.
+- **Tailwind CSS.** Shared design tokens keep dark greenhouse contrast and typography consistent across every screen.
 
 ## Four walks
 
-The course plan points at four scenarios in section 2 of the brief. That section was not in the file we have. These four walks cover the screens above. Use them in the design defense.
-
-1. **Check the greenhouse.** Open the app. Press **Open the greenhouse**. Read the four numbers and the time.
-2. **Check the water.** Open Devices. Show irrigation on or off, and say that the value is the stored `is_on`.
-3. **See a bad day.** Open Alerts. Show the 45 °C row.
-4. **Care, then the week.** Open Care and say whether the fish were already fed today. Go back to Home, press **History**, and switch Day and Week.
+1. **Check the greenhouse.** Sign in as Marina (`marina@aquahydro.app` / `ranchu-tank`). Review the 8 climate and tank sensors, VPD/compliance stats, and the last update time.
+2. **Switch the water.** Open Devices. Toggle **Irrigation** on and off, see **Saved**, and verify `devices.is_on` in Supabase.
+3. **See a bad day.** Open Alerts. Inspect the 45 °C heat event (along with tank water warming and oxygen dip) and the 92% humidity outlier.
+4. **Care, then the week.** Open Care to check today's feeding status, feeding stats, and tank ammonia. Return to Home, press **History**, and switch between **Day (24h)** and **Week (7d)** across Climate and Water charts.

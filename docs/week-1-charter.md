@@ -38,11 +38,13 @@ The course plan says to pick one or two tracks from section 4 of the brief. That
 
 ## Team and repository
 
-| Name | Role |
+| Name | Owns |
 | --- | --- |
-| Aruzhan | Idea, screens, data, and this written plan |
+| Z | The database, and turning an idea into stored rows |
+| R | The look of the screens, and the general idea |
+| A | The request routes, login, and the smaller wiring |
 
-The project lives in the greenwater repository. Add each teammate’s name and role on this line when the team is set, and add them to the repository. The work is not finished by one hidden person: the README lists who owns which part.
+The project lives in the greenwater repository. The README lists the same owners.
 
 ## What is not in this week
 

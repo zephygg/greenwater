@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { Bell, Fish, LayoutDashboard, Settings, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,14 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { data, status, error, refreshing, refresh } = useGreenhouse();
+  const router = useRouter();
+  const { data, status, error, refreshing, refresh, logout } = useGreenhouse();
+
+  useEffect(() => {
+    if (status === "anonymous") router.replace("/");
+  }, [status, router]);
+
+  if (status === "anonymous") return null;
 
   if (status === "loading" && !data) {
     return (
@@ -81,9 +89,20 @@ export function Shell({ children }: { children: ReactNode }) {
             <p className="text-xs tracking-wide text-muted-foreground">{eyebrow}</p>
             <h1 className="font-display text-3xl leading-none">{heading}</h1>
           </div>
-          <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={refreshing}>
-            {refreshing ? "Refreshing…" : "Refresh"}
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={refreshing}>
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                void logout().then(() => router.replace("/"));
+              }}
+            >
+              Log out
+            </Button>
+          </div>
         </header>
         {error && (
           <p className="mb-3 rounded-2xl bg-[#3a2a14] px-3 py-2 text-sm text-amber" role="status">

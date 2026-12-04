@@ -1,14 +1,15 @@
 # AquaHydro
 
-A phone app for one aquaponics greenhouse: a ranchu tank, grow beds, and the pumps between them.
+A phone app for aquaponics greenhouses: a ranchu tank, grow beds, and the pumps and switches between them.
 
-Weeks 1–3 of the Smart Greenhouse plan:
+Weeks 1–4 of the Smart Greenhouse plan:
 
 | Week | What is ready | Where |
 | --- | --- | --- |
-| 1 Idea | Name, user, extra feature, modules, role | `docs/week-1-charter.md` |
+| 1 Idea | Name, user, extra feature, modules, roles | `docs/week-1-charter.md` |
 | 2 Design | Colors, screens, data picture, stack, four walks | `docs/week-2-design.md` |
-| 3 App | Every screen opens, and the numbers come from the database | This app, and `AquaHydro.apk` |
+| 3 Skeleton & Data | All screens open, 8 sensors, 8-day history, separate data layer | `src/data/`, `supabase/schema.sql`, `AquaHydro.apk` |
+| 4 Login, Live Dashboard & Control | Multi-account login/logout, 3s live polling, 8 sensors + statistics, interactive device switches | `src/app/api/`, `src/components/`, `src/lib/stats.ts` |
 
 ## Team
 
@@ -18,19 +19,6 @@ Weeks 1–3 of the Smart Greenhouse plan:
 | Arnur | DB, backend |
 | Arslan | Frontend, some help with backend |
 
-
-## Install the APK
-
-`AquaHydro.apk` sits next to this file. It is a debug build for a phone or an emulator, not a Play Store release. The sample greenhouse is packed inside, so the app opens with no server. The anon key is not in the APK. Editing a value in the Supabase console and pressing Refresh is the website, not this file.
-
-On Windows, copy `AquaHydro.apk` to the phone and open it. If Android asks, allow install from that source. On an emulator, drag the file onto the emulator window.
-
-Rebuild it with the Android SDK installed and `ANDROID_HOME` set:
-
-```bash
-npm run apk
-```
-
 ## Run it
 
 ```bash
@@ -38,50 +26,67 @@ npm install
 npm run dev
 ```
 
-Open the app on your phone or in a narrow browser window. The first screen is the door. **Open the greenhouse** goes to the dashboard. The bottom bar is Devices, Home, Alerts, Care, Settings. **History** sits on the dashboard.
+Open `http://localhost:4317` on your phone or in a narrow browser window.
 
-Without keys, the app reads the sample greenhouse in `src/data/seed.ts`. The sample is eight days of readings, five devices, one settings row, four feedings, a 45 °C air reading, and a 92% humidity reading.
+### Sample accounts
 
-`npm run check` confirms that sample. `npm test` is not a separate suite.
+| Farmer | Email | Password | Greenhouse |
+| --- | --- | --- | --- |
+| Marina | `marina@aquahydro.app` | `ranchu-tank` | **AquaHydro** (`#1`) — includes 45 °C air, 92% humidity, 27.4 °C water, 5.1 mg/L O₂, and 0.32 mg/L ammonia test spikes |
+| Arman | `arman@aquahydro.app` | `north-bed` | **North Bed** (`#2`) — cooler steady readings, different device switches |
+
+Without Supabase keys, the app uses the in-memory sample store built from `src/data/seed.ts`. Run `npm run check` to verify all 8 sensors, outlier rules, statistical calculations, and account isolation.
 
 ## Connect Supabase
 
-The brief asks for Firebase or Supabase. Supabase is a Postgres database with a table editor, which is the console you open in the defense.
-
 1. Create a project at [supabase.com](https://supabase.com).
-2. Open the SQL editor and run `supabase/schema.sql`. That creates the tables and the same sample rows.
-3. In Project Settings → API, copy the project URL and the `anon` public key.
-4. Put them in `.env.local` (this file is gitignored):
+2. Open the **SQL Editor** and run `supabase/schema.sql`. That creates the five tables (`settings`, `devices`, `readings`, `feedings`, `users`), RLS policies, and sample data for both greenhouses.
+3. In **Project Settings → API**, copy the project URL and public `anon` / publishable key.
+4. Put them in `.env.local` (gitignored):
 
 ```bash
 SUPABASE_URL=https://YOUR-PROJECT.supabase.co
 SUPABASE_ANON_KEY=your-anon-key
 ```
 
-5. Restart `npm run dev`. Monitor then says the numbers come from Supabase.
+*(Next.js quickstart variable names `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are also recognized automatically.)*
 
-Change a value in the table editor, go back to the app, and press **Refresh**. The screen follows the table. The current reading is the newest row in `readings`. A device pill follows `is_on`. The greenhouse name follows `settings.greenhouse_name`.
+5. Restart `npm run dev`. The dashboard polls `/api/greenhouse` every 3 seconds, so editing a value in the Supabase Table Editor updates the screen without restarting or refreshing.
 
-Use the anon key only. This project never uses the service role key.
+Use only the public anon/publishable key. This project never uses the service role key.
 
-## Screens
+## Install or Rebuild the APK
+
+`AquaHydro.apk` sits in the project root with the sample greenhouses packed inside so it opens offline on any Android phone or emulator.
+
+Rebuild it with the Android SDK installed and `ANDROID_HOME` set:
+
+```bash
+npm run apk
+```
+
+## Screens & Statistics
 
 | Screen | What it shows |
 | --- | --- |
-| Door | Opens the greenhouse. Accounts are a later week. |
-| Dashboard | Air, humidity, soil moisture, and light from the newest reading, plus the air chart. |
-| Devices | Five devices and the stored on/off state. |
-| History | Air and humidity for a day or a week. Open it from the dashboard. |
-| Alerts | Readings outside the ranges in settings, including the 45 °C sample. |
-| Care | The feeding log, and whether the fish were already fed today. |
-| Settings | The settings row: name, language, units, ranges, and how long the history is. |
+| Login (`/`) | Email/password login, error message on wrong password, quick-fill demo pills. |
+| Dashboard (`/monitor`) | 8 live sensors (**Air, Humidity, Soil, Light, Water temp, Water pH, Dissolved O₂, Ammonia**), 8-day compliance %, active device count, VPD & dew point, and an interactive Air / Water / O₂ chart with Min / Avg / Max / Swing Δ stats. |
+| Devices (`/devices`) | 5 switches (Irrigation, Ventilation, Grow lights, Water heater, Feeder) writing `is_on` to Supabase within seconds and showing `Saved` confirmation. |
+| History (`/history`) | Day (24h) vs. Week (7d) filter, Climate / Water sensor tabs, 7 SVG charts with Min / Avg / Max / Swing Δ statistics, and an 8-sensor log table. |
+| Alerts (`/alerts`) | Outlier summary metrics and cards for every reading outside the configured climate and water-loop ranges. |
+| Care (`/care`) | Extra feature: "Already fed today" warning, meal count/grams/interval statistics, live tank ammonia check, feeding log, and bench care notes. |
+| Settings (`/settings`) | Greenhouse name, locale, units, climate & water-loop safe thresholds, history span, and active data source. |
 
 ## Data structure
 
-One greenhouse. No accounts yet, so there is no user table. History is not a separate table: it is every row in `readings`. The newest row is what Monitor shows now.
+Two isolated greenhouses (`greenhouse_id` 1 and 2), one farmer account each. History is stored in `readings` ordered by `recorded_at`; the newest row is the current dashboard state.
 
 ```mermaid
 erDiagram
+  SETTINGS ||--o{ DEVICES : configures
+  SETTINGS ||--o{ READINGS : records
+  SETTINGS ||--o{ FEEDINGS : logs
+  SETTINGS ||--o{ USERS : owns
   SETTINGS {
     int id
     text greenhouse_name
@@ -92,8 +97,13 @@ erDiagram
     numeric humidity_high
     numeric moisture_low
     numeric water_temp_target
+    numeric ph_low
+    numeric ph_high
+    numeric oxygen_low
+    numeric ammonia_high
   }
   DEVICES {
+    int greenhouse_id
     text id
     text name
     boolean is_on
@@ -101,60 +111,54 @@ erDiagram
   }
   READINGS {
     bigint id
+    int greenhouse_id
     timestamptz recorded_at
     numeric air_temp
     numeric humidity
     numeric moisture
     numeric light
+    numeric water_temp
+    numeric water_ph
+    numeric dissolved_oxygen
+    numeric ammonia
   }
   FEEDINGS {
     bigint id
+    int greenhouse_id
     timestamptz fed_at
     numeric grams
     text note
   }
+  USERS {
+    int id
+    text email
+    text name
+    text password_hash
+    int greenhouse_id
+  }
 ```
-
-| Table | What it holds | This week |
-| --- | --- | --- |
-| `settings` | One row: name, language, units, and the ranges | Required |
-| `devices` | One row per switch, with on/off | Five rows, three or more required |
-| `readings` | One row per sample: air °C, humidity %, soil moisture %, light klux | Every 6 hours for 8 days, including 45 °C |
-| `feedings` | One row per meal: time, grams, and a note | Four sample meals. Care reads this table. |
-
-The anon key can read these tables and cannot write them. Writes happen in the Supabase table editor, which is the right place for this week's defense.
 
 ## Where the code lives
 
-Screens never talk to Supabase.
+Screens never talk to Supabase directly.
 
-- `src/data/supabase.ts` is the only file that connects. It reads `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
-- `src/data/index.ts` chooses Supabase when those two are set, and the sample otherwise.
-- `src/data/seed.ts` is the sample.
-- `src/data/ranges.ts` marks readings outside the settings ranges.
-- `src/app/api/greenhouse/route.ts` is what the screens call.
-- `src/components/` draws the screens.
+- `src/data/supabase.ts` — Only file that connects to Supabase (`settings`, `devices`, `readings`, `feedings`, `users`).
+- `src/data/index.ts` — Routes `authenticate`, `loadGreenhouse`, and `setDevice` to Supabase when configured or in-memory seed data otherwise.
+- `src/data/session.ts` — Signs and verifies the `HttpOnly` HMAC session cookie (`aquahydro`).
+- `src/data/ranges.ts` — Evaluates climate and water-loop thresholds to flag outliers.
+- `src/lib/stats.ts` — Computes `Min`, `Avg`, `Max`, `Swing Δ`, compliance %, VPD, dew point, and feeding intervals.
+- `src/app/api/` — `/api/login`, `/api/logout`, `/api/greenhouse`, and `/api/devices`.
+- `src/components/` — UI screens and `GreenhouseProvider` (3-second live polling).
 
-## Stack
+## Defense Guide (Weeks 3 & 4)
 
-- **Next.js, React, and TypeScript.** The phone screens and the data API live in one project. `AquaHydro.apk` is the same screens installed on Android, which is what week 3 asks us to hand in.
-- **Tailwind.** One set of colors and type on every screen: the greenhouse green, the leaf mark, Space Grotesk for titles, Inter for text.
-- **Supabase.** The brief asks for Firebase or Supabase. The data is rows — readings, devices, settings — and the Supabase table editor is the console the defense asks you to open.
-
-## Keys
-
-Keys stay in `.env.local`. `.env.example` lists the names and has no values. If the anon key were committed, anyone could read the greenhouse tables. If the service role key were committed, anyone could change or delete them. Neither belongs on GitHub.
-
-## Defense
-
-1. Open `docs/week-1-charter.md` and say the name, the user, and the feeding log.
-2. Open `docs/week-2-design.md` and walk the four paths in the app: dashboard, devices, alerts, then Care and History.
-3. In Supabase, open Table Editor and show `readings`, `devices`, `settings`, and `feedings`.
-4. Change the newest `air_temp`, or a device `is_on`, or a feeding note. Refresh the app and show the new value.
-5. Show `src/data/supabase.ts` as the connection, and `.env.local` as the place the keys live. They are not in the repository.
+1. **Login & Account Isolation (M1):** Try a wrong password on `/` and show the error. Sign in as **Marina** (`AquaHydro`), then log out and sign in as **Arman** (`North Bed`) to show separate sensor values and switches.
+2. **Live Dashboard & Sensors (M2):** Open Supabase Table Editor → `readings`, edit `air_temp` or `water_temp` on the newest row for `greenhouse_id = 1`, and watch `/monitor` update automatically within 3 seconds.
+3. **Device Control (M3):** Open `/devices`, toggle Irrigation or Ventilation, see the `Saved` badge, and show `devices.is_on` updated in the Supabase Table Editor.
+4. **History, Alerts & Care:** Open `/history` (switch Day/Week and Climate/Water tabs), `/alerts` (show the 45 °C air, 92% humidity, and tank water outliers), and `/care` (show feeding statistics and ammonia check).
+5. **Code & Keys:** Show `src/data/supabase.ts` for the data layer and `.env.local` (gitignored) for keys.
 
 Spoken answers:
-
-- The app connects in `src/data/supabase.ts`. Screens only call `/api/greenhouse`.
-- History is one row per sample in `readings`, ordered by `recorded_at`. The newest row is the current reading.
-- A key on GitHub is a key anyone can use. The anon key would let people read the greenhouse. A service role key would let them rewrite it.
+- **Where is login checked?** `POST /api/login` calls `authenticate()` in `src/data/index.ts`, verifies the SHA-256 hash against `users` in `src/data/supabase.ts`, and sets an HMAC-signed `HttpOnly` cookie (`src/data/session.ts`) carrying `greenhouseId`.
+- **How does the app know a value changed in the database?** `GreenhouseProvider` (`src/components/provider.tsx`) polls `GET /api/greenhouse` every 3 seconds while signed in.
+- **What happens if two users press the same button?** Each account only writes its own `greenhouse_id`. If two sessions share an account, the latest `POST /api/devices` update wins in Postgres (`devices.is_on`), and polling syncs both screens within 3 seconds.
