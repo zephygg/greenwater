@@ -35,6 +35,14 @@ export type Settings = {
   phHigh: number;
   oxygenLow: number;
   ammoniaHigh: number;
+  lightOnHour: number;
+  lightOffHour: number;
+};
+
+export type ControlPatch = {
+  waterTempTarget?: number;
+  lightOnHour?: number;
+  lightOffHour?: number;
 };
 
 export type OutlierParameter =

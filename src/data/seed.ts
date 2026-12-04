@@ -16,6 +16,8 @@ export const SETTINGS: Settings = {
   phHigh: 7.6,
   oxygenLow: 5.5,
   ammoniaHigh: 0.25,
+  lightOnHour: 7,
+  lightOffHour: 19,
 };
 
 export const DEVICES: Device[] = [
@@ -39,6 +41,8 @@ const NORTH_SETTINGS: Settings = {
   phHigh: 7.5,
   oxygenLow: 6.0,
   ammoniaHigh: 0.2,
+  lightOnHour: 8,
+  lightOffHour: 20,
 };
 
 const NORTH_DEVICES: Device[] = [

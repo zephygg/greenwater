@@ -26,7 +26,9 @@ create table settings (
   ph_low numeric not null default 6.5,
   ph_high numeric not null default 7.6,
   oxygen_low numeric not null default 5.5,
-  ammonia_high numeric not null default 0.25
+  ammonia_high numeric not null default 0.25,
+  light_on_hour int not null default 7 check (light_on_hour between 0 and 23),
+  light_off_hour int not null default 19 check (light_off_hour between 0 and 23)
 );
 
 create table devices (
@@ -77,6 +79,7 @@ alter table feedings enable row level security;
 alter table users enable row level security;
 
 create policy "read settings" on settings for select to anon, authenticated using (true);
+create policy "update settings" on settings for update to anon, authenticated using (true) with check (true);
 create policy "read devices" on devices for select to anon, authenticated using (true);
 create policy "update devices" on devices for update to anon, authenticated using (true) with check (true);
 create policy "read readings" on readings for select to anon, authenticated using (true);
@@ -84,15 +87,16 @@ create policy "read feedings" on feedings for select to anon, authenticated usin
 create policy "read users" on users for select to anon, authenticated using (true);
 
 grant select on settings, devices, readings, feedings, users to anon, authenticated;
-grant update on devices to anon, authenticated;
+grant update on settings, devices to anon, authenticated;
 
 insert into settings (
   id, greenhouse_name, locale, units,
   air_temp_low, air_temp_high, humidity_high, moisture_low, water_temp_target,
-  ph_low, ph_high, oxygen_low, ammonia_high
+  ph_low, ph_high, oxygen_low, ammonia_high,
+  light_on_hour, light_off_hour
 ) values
-  (1, 'AquaHydro', 'English', 'metric', 18, 28, 85, 35, 24, 6.5, 7.6, 5.5, 0.25),
-  (2, 'North Bed', 'English', 'metric', 16, 26, 80, 40, 22, 6.6, 7.5, 6.0, 0.20);
+  (1, 'AquaHydro', 'English', 'metric', 18, 28, 85, 35, 24, 6.5, 7.6, 5.5, 0.25, 7, 19),
+  (2, 'North Bed', 'English', 'metric', 16, 26, 80, 40, 22, 6.6, 7.5, 6.0, 0.20, 8, 20);
 
 insert into devices (greenhouse_id, id, name, is_on, position) values
   (1, 'irrigation', 'Irrigation', false, 1),

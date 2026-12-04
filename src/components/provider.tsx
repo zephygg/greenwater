@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { accountFor } from "@/data/accounts";
 import { assemble } from "@/data/assemble";
 import { buildSeed } from "@/data/seed";
-import type { Greenhouse } from "@/data/types";
+import type { ControlPatch, Greenhouse } from "@/data/types";
 
 type Status = "loading" | "ready" | "anonymous" | "error";
 
@@ -17,12 +17,14 @@ type GreenhouseContextValue = {
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   toggleDevice: (id: string, on: boolean) => Promise<void>;
+  updateControls: (patch: ControlPatch) => Promise<void>;
 };
 
 const GreenhouseContext = createContext<GreenhouseContextValue | null>(null);
 const packedInApp = process.env.NEXT_PUBLIC_APK === "1";
 const LOCAL_KEY = "aquahydro-user";
 const DEVICE_KEY_PREFIX = "aquahydro-devices-";
+const CONTROL_KEY_PREFIX = "aquahydro-controls-";
 
 type LocalUser = { email: string; name: string; greenhouseId: number };
 
@@ -40,12 +42,28 @@ function writeLocalDeviceOverride(greenhouseId: number, deviceId: string, on: bo
   window.localStorage.setItem(`${DEVICE_KEY_PREFIX}${greenhouseId}`, JSON.stringify(next));
 }
 
+function readLocalControls(greenhouseId: number): ControlPatch {
+  try {
+    const raw = window.localStorage.getItem(`${CONTROL_KEY_PREFIX}${greenhouseId}`);
+    return raw ? (JSON.parse(raw) as ControlPatch) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalControls(greenhouseId: number, patch: ControlPatch) {
+  const next = { ...readLocalControls(greenhouseId), ...patch };
+  window.localStorage.setItem(`${CONTROL_KEY_PREFIX}${greenhouseId}`, JSON.stringify(next));
+}
+
 function packedGreenhouse(greenhouseId: number) {
   const rows = buildSeed(new Date(), greenhouseId);
   const overrides = readLocalDeviceOverrides(greenhouseId);
+  const controls = readLocalControls(greenhouseId);
   rows.devices = rows.devices.map((device) =>
     device.id in overrides ? { ...device, on: overrides[device.id] } : device,
   );
+  rows.settings = { ...rows.settings, ...controls };
   return assemble(rows, "seed");
 }
 
@@ -94,26 +112,29 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    if (packedInApp) {
-      const account = await accountFor(email, password);
-      if (!account) throw new Error("That email or password is wrong.");
-      const saved: LocalUser = { email: account.email, name: account.name, greenhouseId: account.greenhouseId };
-      window.localStorage.setItem(LOCAL_KEY, JSON.stringify(saved));
-      setData(packedGreenhouse(account.greenhouseId));
-      setError(null);
-      setStatus("ready");
-      return;
-    }
-    const response = await fetch("/api/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
-    const body = (await response.json()) as { error?: string };
-    if (!response.ok) throw new Error(body.error || "That email or password is wrong.");
-    await refresh(false);
-  }, [refresh]);
+  const login = useCallback(
+    async (email: string, password: string) => {
+      if (packedInApp) {
+        const account = await accountFor(email, password);
+        if (!account) throw new Error("That email or password is wrong.");
+        const saved: LocalUser = { email: account.email, name: account.name, greenhouseId: account.greenhouseId };
+        window.localStorage.setItem(LOCAL_KEY, JSON.stringify(saved));
+        setData(packedGreenhouse(account.greenhouseId));
+        setError(null);
+        setStatus("ready");
+        return;
+      }
+      const response = await fetch("/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const body = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(body.error || "That email or password is wrong.");
+      await refresh(false);
+    },
+    [refresh],
+  );
 
   const logout = useCallback(async () => {
     if (packedInApp) window.localStorage.removeItem(LOCAL_KEY);
@@ -149,6 +170,31 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
     setStatus("ready");
   }, []);
 
+  const updateControls = useCallback(async (patch: ControlPatch) => {
+    if (packedInApp) {
+      if (patch.waterTempTarget !== undefined && (patch.waterTempTarget < 14 || patch.waterTempTarget > 34)) {
+        throw new Error("Heater target temperature must stay between 14 °C and 34 °C.");
+      }
+      const raw = window.localStorage.getItem(LOCAL_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as LocalUser;
+        writeLocalControls(saved.greenhouseId, patch);
+        setData(packedGreenhouse(saved.greenhouseId));
+      }
+      return;
+    }
+    const response = await fetch("/api/devices", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const body = (await response.json()) as Greenhouse & { error?: string };
+    if (!response.ok) throw new Error(body.error || "Settings did not save.");
+    setData(body);
+    setError(null);
+    setStatus("ready");
+  }, []);
+
   useEffect(() => {
     void refresh(false);
   }, [refresh]);
@@ -163,7 +209,17 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
 
   return (
     <GreenhouseContext.Provider
-      value={{ data, status, error, refreshing, refresh: () => refresh(true), login, logout, toggleDevice }}
+      value={{
+        data,
+        status,
+        error,
+        refreshing,
+        refresh: () => refresh(true),
+        login,
+        logout,
+        toggleDevice,
+        updateControls,
+      }}
     >
       {children}
     </GreenhouseContext.Provider>

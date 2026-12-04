@@ -14,6 +14,11 @@ export function ProfileScreen() {
 
   const waterLow = Number((settings.waterTempTarget - WATER_TEMP_BAND).toFixed(1));
   const waterHigh = Number((settings.waterTempTarget + WATER_TEMP_BAND).toFixed(1));
+  const pad = (h: number) => `${String(h).padStart(2, "0")}:00`;
+  const lightHours =
+    settings.lightOffHour > settings.lightOnHour
+      ? settings.lightOffHour - settings.lightOnHour
+      : 24 - settings.lightOnHour + settings.lightOffHour;
 
   const rows = [
     ["Greenhouse", settings.greenhouseName],
@@ -22,7 +27,8 @@ export function ProfileScreen() {
     ["Air range", `${settings.airTempLow}–${settings.airTempHigh} °C`],
     ["Humidity high", `${settings.humidityHigh}%`],
     ["Soil moisture low", `${settings.moistureLow}%`],
-    ["Water target", `${settings.waterTempTarget} °C (${waterLow}–${waterHigh} °C)`],
+    ["Heater target", `${settings.waterTempTarget.toFixed(1)} °C (${waterLow}–${waterHigh} °C)`],
+    ["Grow light schedule", `${pad(settings.lightOnHour)}–${pad(settings.lightOffHour)} (${lightHours}h/day)`],
     ["Water pH range", `${settings.phLow}–${settings.phHigh} pH`],
     ["Dissolved O₂ low", `${settings.oxygenLow} mg/L`],
     ["Ammonia high", `${settings.ammoniaHigh} mg/L`],

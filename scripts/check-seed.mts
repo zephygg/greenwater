@@ -23,6 +23,8 @@ assert.ok(rows.history.length >= 8, "history needs several days of rows");
 assert.ok(newest - oldest >= 7 * 24 * 60 * 60 * 1000, "history spans at least 7 days");
 assert.ok(rows.devices.filter((device) => typeof device.on === "boolean").length >= 3);
 assert.ok(rows.settings.greenhouseName.length > 0);
+assert.equal(rows.settings.lightOnHour, 7);
+assert.equal(rows.settings.lightOffHour, 19);
 assert.ok(parameters.every((key) => rows.history.every((row) => Number.isFinite(row[key]))));
 assert.ok(rows.history.some((row) => row.airTemp === 45), "test data includes 45 °C");
 assert.ok(rows.history.some((row) => row.humidity === 92), "test data includes 92% humidity");

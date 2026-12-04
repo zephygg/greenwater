@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { ACCOUNTS } from "./accounts";
 import { DataError } from "./errors";
 import { buildSeed } from "./seed";
-import type { Device, Feeding, GreenhouseRows, Reading, Settings } from "./types";
+import type { ControlPatch, Device, Feeding, GreenhouseRows, Reading, Settings } from "./types";
 
 export { DataError };
 
@@ -20,6 +20,8 @@ type SettingsRow = {
   ph_high?: number | null;
   oxygen_low?: number | null;
   ammonia_high?: number | null;
+  light_on_hour?: number | null;
+  light_off_hour?: number | null;
 };
 
 type DeviceRow = { id: string; name: string; is_on: boolean; position: number };
@@ -125,6 +127,32 @@ export async function updateSupabaseDevice(greenhouseId: number, deviceId: strin
   }
 }
 
+export async function updateSupabaseControls(greenhouseId: number, patch: ControlPatch) {
+  const supabase = client();
+  const payload: Record<string, number> = {};
+  if (patch.waterTempTarget !== undefined) payload.water_temp_target = patch.waterTempTarget;
+  if (patch.lightOnHour !== undefined) payload.light_on_hour = patch.lightOnHour;
+  if (patch.lightOffHour !== undefined) payload.light_off_hour = patch.lightOffHour;
+  if (Object.keys(payload).length === 0) return;
+
+  const { data, error } = await supabase
+    .from("settings")
+    .update(payload)
+    .eq("id", greenhouseId)
+    .select("id");
+
+  if (error) {
+    throw new DataError(
+      `Supabase refused the settings update (${error.message}). Run the updated supabase/schema.sql in the SQL Editor.`,
+    );
+  }
+  if (!data || data.length === 0) {
+    throw new DataError(
+      "Supabase blocked updating settings (missing UPDATE policy). Re-run supabase/schema.sql in the SQL Editor.",
+    );
+  }
+}
+
 export async function fetchSupabase(greenhouseId: number): Promise<GreenhouseRows> {
   const supabase = client();
 
@@ -178,6 +206,8 @@ export async function fetchSupabase(greenhouseId: number): Promise<GreenhouseRow
     phHigh: Number(settingsRow.ph_high ?? 7.6),
     oxygenLow: Number(settingsRow.oxygen_low ?? 5.5),
     ammoniaHigh: Number(settingsRow.ammonia_high ?? 0.25),
+    lightOnHour: Number(settingsRow.light_on_hour ?? 7),
+    lightOffHour: Number(settingsRow.light_off_hour ?? 19),
   };
 
   const devices: Device[] = ((devicesRes.data ?? []) as DeviceRow[]).map((row) => ({
