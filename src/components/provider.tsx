@@ -1,9 +1,6 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { accountFor } from "@/data/accounts";
-import { assemble } from "@/data/assemble";
-import { buildSeed } from "@/data/seed";
 import type { ControlPatch, Greenhouse } from "@/data/types";
 
 type Status = "loading" | "ready" | "anonymous" | "error";
@@ -11,6 +8,7 @@ type Status = "loading" | "ready" | "anonymous" | "error";
 type GreenhouseContextValue = {
   data: Greenhouse | null;
   status: Status;
+  offline: boolean;
   error: string | null;
   refreshing: boolean;
   refresh: () => Promise<void>;
@@ -22,77 +20,78 @@ type GreenhouseContextValue = {
 
 const GreenhouseContext = createContext<GreenhouseContextValue | null>(null);
 const packedInApp = process.env.NEXT_PUBLIC_APK === "1";
-const LOCAL_KEY = "aquahydro-user";
-const DEVICE_KEY_PREFIX = "aquahydro-devices-";
-const CONTROL_KEY_PREFIX = "aquahydro-controls-";
+const API_BASE = packedInApp
+  ? process.env.NEXT_PUBLIC_API_BASE || "https://greenwater-bay.vercel.app"
+  : "";
+const TOKEN_KEY = "aquahydro-token";
 
-type LocalUser = { email: string; name: string; greenhouseId: number };
-
-function readLocalDeviceOverrides(greenhouseId: number): Record<string, boolean> {
+function readStoredToken() {
+  if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(`${DEVICE_KEY_PREFIX}${greenhouseId}`);
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    return window.localStorage.getItem(TOKEN_KEY);
   } catch {
-    return {};
+    return null;
   }
 }
 
-function writeLocalDeviceOverride(greenhouseId: number, deviceId: string, on: boolean) {
-  const next = { ...readLocalDeviceOverrides(greenhouseId), [deviceId]: on };
-  window.localStorage.setItem(`${DEVICE_KEY_PREFIX}${greenhouseId}`, JSON.stringify(next));
-}
-
-function readLocalControls(greenhouseId: number): ControlPatch {
+function writeStoredToken(token: string | null) {
+  if (typeof window === "undefined") return;
   try {
-    const raw = window.localStorage.getItem(`${CONTROL_KEY_PREFIX}${greenhouseId}`);
-    return raw ? (JSON.parse(raw) as ControlPatch) : {};
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
   } catch {
-    return {};
+    // ignore storage errors
   }
 }
 
-function writeLocalControls(greenhouseId: number, patch: ControlPatch) {
-  const next = { ...readLocalControls(greenhouseId), ...patch };
-  window.localStorage.setItem(`${CONTROL_KEY_PREFIX}${greenhouseId}`, JSON.stringify(next));
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = readStoredToken();
+  return {
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...(extra ?? {}),
+  };
 }
 
-function packedGreenhouse(greenhouseId: number) {
-  const rows = buildSeed(new Date(), greenhouseId);
-  const overrides = readLocalDeviceOverrides(greenhouseId);
-  const controls = readLocalControls(greenhouseId);
-  rows.devices = rows.devices.map((device) =>
-    device.id in overrides ? { ...device, on: overrides[device.id] } : device,
-  );
-  rows.settings = { ...rows.settings, ...controls };
-  return assemble(rows, "seed");
+function isNetworkFailure(caught: unknown) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (caught instanceof TypeError) return true;
+  if (caught instanceof Error) {
+    return /failed to fetch|network|load failed|abort/i.test(caught.message);
+  }
+  return false;
 }
 
 export function GreenhouseProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Greenhouse | null>(null);
   const [status, setStatus] = useState<Status>("loading");
+  const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const refresh = useCallback(async (manual = false) => {
-    if (packedInApp) {
-      const raw = window.localStorage.getItem(LOCAL_KEY);
-      if (!raw) {
-        setData(null);
-        setStatus("anonymous");
-        setRefreshing(false);
-        return;
-      }
-      const saved = JSON.parse(raw) as LocalUser;
-      setData(packedGreenhouse(saved.greenhouseId));
+    if (packedInApp && !readStoredToken()) {
+      setData(null);
       setError(null);
-      setStatus("ready");
+      setStatus("anonymous");
+      setRefreshing(false);
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setOffline(true);
+      setError("No internet connection. Waiting for network to return…");
+      setStatus((current) => (current === "ready" ? "ready" : "error"));
       setRefreshing(false);
       return;
     }
     if (manual) setRefreshing(true);
     try {
-      const response = await fetch("/api/greenhouse", { cache: "no-store" });
+      const response = await fetch(`${API_BASE}/api/greenhouse`, {
+        cache: "no-store",
+        headers: authHeaders(),
+      });
+      setOffline(false);
       if (response.status === 401) {
+        writeStoredToken(null);
         setData(null);
         setError(null);
         setStatus("anonymous");
@@ -104,8 +103,13 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
       setError(null);
       setStatus("ready");
     } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "The database did not answer.";
-      setError(message);
+      if (isNetworkFailure(caught)) {
+        setOffline(true);
+        setError("No internet connection. Waiting for network to return…");
+      } else {
+        const message = caught instanceof Error ? caught.message : "The database did not answer.";
+        setError(message);
+      }
       setStatus((current) => (current === "ready" ? "ready" : "error"));
     } finally {
       setRefreshing(false);
@@ -114,55 +118,63 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (email: string, password: string) => {
-      if (packedInApp) {
-        const account = await accountFor(email, password);
-        if (!account) throw new Error("That email or password is wrong.");
-        const saved: LocalUser = { email: account.email, name: account.name, greenhouseId: account.greenhouseId };
-        window.localStorage.setItem(LOCAL_KEY, JSON.stringify(saved));
-        setData(packedGreenhouse(account.greenhouseId));
-        setError(null);
-        setStatus("ready");
-        return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOffline(true);
+        throw new Error("No internet connection. Turn on Wi-Fi or mobile data to sign in.");
       }
-      const response = await fetch("/api/login", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const body = (await response.json()) as { error?: string };
+      let response: Response;
+      try {
+        response = await fetch(`${API_BASE}/api/login`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+      } catch (caught) {
+        if (isNetworkFailure(caught)) {
+          setOffline(true);
+          throw new Error("No internet connection. Turn on Wi-Fi or mobile data to sign in.");
+        }
+        throw caught;
+      }
+      setOffline(false);
+      const body = (await response.json()) as { token?: string; error?: string };
       if (!response.ok) throw new Error(body.error || "That email or password is wrong.");
+      if (body.token) writeStoredToken(body.token);
       await refresh(false);
     },
     [refresh],
   );
 
   const logout = useCallback(async () => {
-    if (packedInApp) window.localStorage.removeItem(LOCAL_KEY);
-    else await fetch("/api/logout", { method: "POST" });
+    writeStoredToken(null);
+    if (!packedInApp) {
+      await fetch(`${API_BASE}/api/logout`, { method: "POST", headers: authHeaders() }).catch(() => null);
+    }
     setData(null);
     setError(null);
     setStatus("anonymous");
   }, []);
 
   const toggleDevice = useCallback(async (id: string, on: boolean) => {
-    if (packedInApp) {
-      const raw = window.localStorage.getItem(LOCAL_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as LocalUser;
-        writeLocalDeviceOverride(saved.greenhouseId, id, on);
-      }
-      setData((current) =>
-        current
-          ? { ...current, devices: current.devices.map((device) => (device.id === id ? { ...device, on } : device)) }
-          : current,
-      );
-      return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setOffline(true);
+      throw new Error("No internet connection. Cannot switch device while offline.");
     }
-    const response = await fetch("/api/devices", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id, on }),
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}/api/devices`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ id, on }),
+      });
+    } catch (caught) {
+      if (isNetworkFailure(caught)) {
+        setOffline(true);
+        throw new Error("No internet connection. Cannot switch device while offline.");
+      }
+      throw caught;
+    }
+    setOffline(false);
     const body = (await response.json()) as Greenhouse & { error?: string };
     if (!response.ok) throw new Error(body.error || "The device did not change.");
     setData(body);
@@ -171,23 +183,25 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateControls = useCallback(async (patch: ControlPatch) => {
-    if (packedInApp) {
-      if (patch.waterTempTarget !== undefined && (patch.waterTempTarget < 14 || patch.waterTempTarget > 34)) {
-        throw new Error("Heater target temperature must stay between 14 °C and 34 °C.");
-      }
-      const raw = window.localStorage.getItem(LOCAL_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as LocalUser;
-        writeLocalControls(saved.greenhouseId, patch);
-        setData(packedGreenhouse(saved.greenhouseId));
-      }
-      return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setOffline(true);
+      throw new Error("No internet connection. Cannot save settings while offline.");
     }
-    const response = await fetch("/api/devices", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}/api/devices`, {
+        method: "PATCH",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify(patch),
+      });
+    } catch (caught) {
+      if (isNetworkFailure(caught)) {
+        setOffline(true);
+        throw new Error("No internet connection. Cannot save settings while offline.");
+      }
+      throw caught;
+    }
+    setOffline(false);
     const body = (await response.json()) as Greenhouse & { error?: string };
     if (!response.ok) throw new Error(body.error || "Settings did not save.");
     setData(body);
@@ -200,7 +214,24 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   useEffect(() => {
-    if (packedInApp || status !== "ready") return;
+    function handleOffline() {
+      setOffline(true);
+      setError("No internet connection. Waiting for network to return…");
+    }
+    function handleOnline() {
+      setOffline(false);
+      void refresh(false);
+    }
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (status !== "ready" && status !== "error") return;
     const timer = window.setInterval(() => {
       void refresh(false);
     }, 3000);
@@ -212,6 +243,7 @@ export function GreenhouseProvider({ children }: { children: ReactNode }) {
       value={{
         data,
         status,
+        offline,
         error,
         refreshing,
         refresh: () => refresh(true),

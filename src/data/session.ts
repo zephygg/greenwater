@@ -1,7 +1,25 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "crypto";
+import { NextResponse } from "next/server";
 
 export const SESSION_COOKIE = "aquahydro";
+
+export const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+} as const;
+
+export function corsJson(body: unknown, init?: ResponseInit) {
+  return NextResponse.json(body, {
+    ...init,
+    headers: { ...CORS_HEADERS, ...(init?.headers ?? {}) },
+  });
+}
+
+export function corsOptions() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
 
 export type Session = {
   email: string;
@@ -23,6 +41,11 @@ export function signSession(session: Omit<Session, "exp">) {
 }
 
 export function readSession(request: Request): Session | null {
+  const auth = request.headers.get("authorization");
+  if (auth && auth.toLowerCase().startsWith("bearer ")) {
+    const bearer = verifyToken(auth.slice(7).trim());
+    if (bearer) return bearer;
+  }
   const header = request.headers.get("cookie") ?? "";
   const pair = header
     .split(";")

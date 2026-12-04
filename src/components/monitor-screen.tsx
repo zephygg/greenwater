@@ -13,7 +13,7 @@ import { useGreenhouse } from "./provider";
 type TrendMetric = "air" | "water" | "oxygen";
 
 export function MonitorScreen() {
-  const { data } = useGreenhouse();
+  const { data, offline } = useGreenhouse();
   const [trend, setTrend] = useState<TrendMetric>("air");
   if (!data) return null;
 
@@ -76,13 +76,15 @@ export function MonitorScreen() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Updated {clock(current.recordedAt)} · {ZONE_LABEL}
+          {offline ? `Last synced ${clock(current.recordedAt)}` : `Updated ${clock(current.recordedAt)}`} · {ZONE_LABEL}
         </p>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs ring-1 ring-border">
-          <span className={`size-2 rounded-full ${activeWarnings > 0 ? "bg-amber" : "bg-leaf"}`} />
-          {activeWarnings > 0
-            ? `${activeWarnings} sensor${activeWarnings > 1 ? "s" : ""} out of range`
-            : "All 8 sensors nominal"}
+          <span className={`size-2 rounded-full ${offline || activeWarnings > 0 ? "bg-amber" : "bg-leaf"}`} />
+          {offline
+            ? "Offline · sync paused"
+            : activeWarnings > 0
+              ? `${activeWarnings} sensor${activeWarnings > 1 ? "s" : ""} out of range`
+              : "All 8 sensors nominal"}
         </span>
       </div>
 

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { Bell, Fish, LayoutDashboard, Settings, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { Bell, Fish, LayoutDashboard, Settings, SlidersHorizontal, WifiOff, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "./logo";
@@ -20,7 +20,7 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data, status, error, refreshing, refresh, logout } = useGreenhouse();
+  const { data, status, offline, error, refreshing, refresh, logout } = useGreenhouse();
 
   useEffect(() => {
     if (status === "anonymous") router.replace("/");
@@ -44,8 +44,15 @@ export function Shell({ children }: { children: ReactNode }) {
     return (
       <div className="mx-auto grid min-h-dvh max-w-md place-items-center px-6">
         <div className="rounded-3xl bg-card p-6 ring-1 ring-border">
-          <p className="font-display text-2xl">The greenhouse did not load</p>
-          <p className="mt-2 text-sm text-muted-foreground">{error}</p>
+          {offline && <WifiOff className="mb-3 size-7 text-amber" />}
+          <p className="font-display text-2xl">
+            {offline ? "No internet connection" : "The greenhouse did not load"}
+          </p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {offline
+              ? "Turn Wi-Fi or mobile data back on. AquaHydro will reconnect automatically."
+              : error}
+          </p>
           <Button className="mt-4" onClick={() => void refresh()}>
             Try again
           </Button>
@@ -104,10 +111,20 @@ export function Shell({ children }: { children: ReactNode }) {
             </Button>
           </div>
         </header>
-        {error && (
-          <p className="mb-3 rounded-2xl bg-[#3a2a14] px-3 py-2 text-sm text-amber" role="status">
-            {error}
-          </p>
+        {offline ? (
+          <div
+            className="mb-3 flex items-center gap-2.5 rounded-2xl bg-[#3a2a14] px-3.5 py-2.5 text-sm text-amber ring-1 ring-amber/40"
+            role="status"
+          >
+            <WifiOff className="size-4 shrink-0" />
+            <span>No internet connection — showing last synced reading. Reconnecting automatically…</span>
+          </div>
+        ) : (
+          error && (
+            <p className="mb-3 rounded-2xl bg-[#3a2a14] px-3 py-2 text-sm text-amber" role="status">
+              {error}
+            </p>
+          )
         )}
         {children}
       </div>
