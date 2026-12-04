@@ -50,3 +50,10 @@ android/local.properties
 android/captures/
 *.apk
 !AquaHydro.apk
+
+/page.tsx
+/utils/
+/teammate-bundles/
+.vscode/
+.idea/
+*.log
