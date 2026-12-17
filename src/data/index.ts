@@ -1,20 +1,24 @@
 import "server-only";
 import { accountFor, passwordMatches } from "./accounts";
 import { assemble } from "./assemble";
+import { evaluateAutomation, findAutomationUpdates } from "./automation";
+import { loadMemory, setMemoryDevice, setMemorySettings } from "./memory";
 import {
   DataError,
   fetchAccount,
   fetchSupabase,
   isSupabaseConfigured,
-  updateSupabaseControls,
   updateSupabaseDevice,
+  updateSupabaseSettings,
 } from "./supabase";
-import { loadMemory, setMemoryControls, setMemoryDevice } from "./memory";
-import type { ControlPatch, Greenhouse } from "./types";
+import type { ControlPatch, Greenhouse, GreenhouseRows, SettingsPatch } from "./types";
+import { validateSettingsPatch } from "./validation";
 
-export { DataError };
+export { DataError, validateSettingsPatch };
 
 export type SignedIn = { email: string; name: string; greenhouseId: number };
+
+const AUTOMATED_DEVICE_IDS = new Set(["irrigation", "ventilation", "lights", "heater"]);
 
 export async function authenticate(email: string, password: string): Promise<SignedIn | null> {
   if (isSupabaseConfigured()) {
@@ -27,15 +31,46 @@ export async function authenticate(email: string, password: string): Promise<Sig
   return { email: account.email, name: account.name, greenhouseId: account.greenhouseId };
 }
 
-/** The only function the screens' API route calls. */
-export async function loadGreenhouse(greenhouseId: number): Promise<Greenhouse> {
+async function applyAutomationIfEnabled(greenhouseId: number, rows: GreenhouseRows, now = new Date()): Promise<GreenhouseRows> {
+  if (!rows.settings.autoMode) return rows;
+  const current = rows.history[rows.history.length - 1];
+  if (!current) return rows;
+
+  const rules = evaluateAutomation(current, rows.settings, now);
+  const updates = findAutomationUpdates(rows.devices, rules);
+  if (updates.length === 0) return rows;
+
   if (!isSupabaseConfigured()) {
-    return assemble(loadMemory(greenhouseId), "seed");
+    for (const u of updates) setMemoryDevice(greenhouseId, u.id, u.on);
+    return loadMemory(greenhouseId);
   }
-  return assemble(await fetchSupabase(greenhouseId), "supabase");
+
+  await Promise.all(updates.map((u) => updateSupabaseDevice(greenhouseId, u.id, u.on)));
+  const updatedDevices = rows.devices.map((d) => {
+    const hit = updates.find((u) => u.id === d.id);
+    return hit ? { ...d, on: hit.on } : d;
+  });
+  return { ...rows, devices: updatedDevices };
+}
+
+/** Loads greenhouse rows and enforces M4 automatic rules when autoMode is enabled. */
+export async function loadGreenhouse(greenhouseId: number): Promise<Greenhouse> {
+  const now = new Date();
+  if (!isSupabaseConfigured()) {
+    const rows = await applyAutomationIfEnabled(greenhouseId, loadMemory(greenhouseId), now);
+    return assemble(rows, "seed", now);
+  }
+  const fetched = await fetchSupabase(greenhouseId);
+  const synced = await applyAutomationIfEnabled(greenhouseId, fetched, now);
+  return assemble(synced, "supabase", now);
 }
 
 export async function setDevice(greenhouseId: number, deviceId: string, on: boolean): Promise<Greenhouse> {
+  const currentRows = isSupabaseConfigured() ? await fetchSupabase(greenhouseId) : loadMemory(greenhouseId);
+  if (currentRows.settings.autoMode && AUTOMATED_DEVICE_IDS.has(deviceId)) {
+    throw new DataError("Switch to Manual mode first to override automated devices.");
+  }
+
   if (!isSupabaseConfigured()) {
     setMemoryDevice(greenhouseId, deviceId, on);
     return assemble(loadMemory(greenhouseId), "seed");
@@ -44,45 +79,28 @@ export async function setDevice(greenhouseId: number, deviceId: string, on: bool
   return assemble(await fetchSupabase(greenhouseId), "supabase");
 }
 
-export function validateControlPatch(patch: ControlPatch): ControlPatch {
-  const next: ControlPatch = {};
-  if (patch.waterTempTarget !== undefined) {
-    const t = Number(patch.waterTempTarget);
-    if (!Number.isFinite(t) || t < 14 || t > 34) {
-      throw new DataError("Heater target temperature must stay between 14 °C and 34 °C.");
-    }
-    next.waterTempTarget = Math.round(t * 2) / 2;
+export async function setSettings(greenhouseId: number, raw: SettingsPatch): Promise<Greenhouse> {
+  const now = new Date();
+  const existing = isSupabaseConfigured() ? await fetchSupabase(greenhouseId) : loadMemory(greenhouseId);
+  let patch: SettingsPatch;
+  try {
+    patch = validateSettingsPatch(raw, existing.settings);
+  } catch (caught) {
+    throw new DataError(caught instanceof Error ? caught.message : "Invalid settings.");
   }
-  if (patch.lightOnHour !== undefined) {
-    const h = Number(patch.lightOnHour);
-    if (!Number.isInteger(h) || h < 0 || h > 23) {
-      throw new DataError("Light start hour must be a whole hour from 0 to 23.");
-    }
-    next.lightOnHour = h;
+
+  if (!isSupabaseConfigured()) {
+    setMemorySettings(greenhouseId, patch);
+    const synced = await applyAutomationIfEnabled(greenhouseId, loadMemory(greenhouseId), now);
+    return assemble(synced, "seed", now);
   }
-  if (patch.lightOffHour !== undefined) {
-    const h = Number(patch.lightOffHour);
-    if (!Number.isInteger(h) || h < 0 || h > 23) {
-      throw new DataError("Light stop hour must be a whole hour from 0 to 23.");
-    }
-    next.lightOffHour = h;
-  }
-  if (
-    next.lightOnHour !== undefined &&
-    next.lightOffHour !== undefined &&
-    next.lightOnHour === next.lightOffHour
-  ) {
-    throw new DataError("Light on and off hours cannot be the same hour.");
-  }
-  return next;
+
+  await updateSupabaseSettings(greenhouseId, patch);
+  const refreshed = await fetchSupabase(greenhouseId);
+  const synced = await applyAutomationIfEnabled(greenhouseId, refreshed, now);
+  return assemble(synced, "supabase", now);
 }
 
 export async function setControls(greenhouseId: number, raw: ControlPatch): Promise<Greenhouse> {
-  const patch = validateControlPatch(raw);
-  if (!isSupabaseConfigured()) {
-    setMemoryControls(greenhouseId, patch);
-    return assemble(loadMemory(greenhouseId), "seed");
-  }
-  await updateSupabaseControls(greenhouseId, patch);
-  return assemble(await fetchSupabase(greenhouseId), "supabase");
+  return setSettings(greenhouseId, raw);
 }

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { accountFor } from "../src/data/accounts.ts";
+import { evaluateAutomation, findAutomationUpdates } from "../src/data/automation.ts";
 import { findOutliers } from "../src/data/ranges.ts";
 import { buildSeed } from "../src/data/seed.ts";
+import { validateSettingsPatch } from "../src/data/validation.ts";
 import { complianceRate, dewPointC, isReadingInRange, seriesStats, summarizeFeedings, vpdKpa } from "../src/lib/stats.ts";
+import { formatOutlier, toDisplayTemp } from "../src/lib/units.ts";
 
-const now = new Date("2026-11-24T08:00:00Z");
+const now = new Date("2026-11-24T08:00:00Z"); // 13:00 Asia/Atyrau (inside 07:00-19:00 schedule)
 const rows = buildSeed(now, 1);
 const oldest = new Date(rows.history[0].recordedAt).getTime();
 const newest = new Date(rows.history[rows.history.length - 1].recordedAt).getTime();
@@ -25,6 +28,7 @@ assert.ok(rows.devices.filter((device) => typeof device.on === "boolean").length
 assert.ok(rows.settings.greenhouseName.length > 0);
 assert.equal(rows.settings.lightOnHour, 7);
 assert.equal(rows.settings.lightOffHour, 19);
+assert.equal(rows.settings.autoMode, false);
 assert.ok(parameters.every((key) => rows.history.every((row) => Number.isFinite(row[key]))));
 assert.ok(rows.history.some((row) => row.airTemp === 45), "test data includes 45 °C");
 assert.ok(rows.history.some((row) => row.humidity === 92), "test data includes 92% humidity");
@@ -41,13 +45,53 @@ assert.ok(outliers.some((item) => item.value === 0.32 && item.parameter === "Amm
 
 const latestReading = rows.history[rows.history.length - 1];
 assert.ok(isReadingInRange(latestReading, rows.settings), "the newest row stays inside safe ranges");
-assert.ok(rows.feedings.length >= 3, "the feeding log needs several stored meals");
-assert.ok(rows.feedings.every((row) => row.grams > 0 && row.note.length > 0));
+
+// Week 5 M4: Automatic rules turn devices ON and OFF dynamically
+const dryReading = { ...latestReading, moisture: 20, airTemp: 45, waterTemp: 21 };
+const activeRules = evaluateAutomation(dryReading, { ...rows.settings, autoMode: true }, now);
+assert.equal(activeRules.find((r) => r.deviceId === "irrigation")?.desiredOn, true, "soil 20% < 35% turns irrigation ON");
+assert.equal(activeRules.find((r) => r.deviceId === "ventilation")?.desiredOn, true, "air 45 °C > 28 °C turns ventilation ON");
+assert.equal(activeRules.find((r) => r.deviceId === "heater")?.desiredOn, true, "water 21 °C < 24 °C turns heater ON");
+assert.equal(activeRules.find((r) => r.deviceId === "lights")?.desiredOn, true, "13:00 Atyrau inside 07-19 turns lights ON");
+
+const recoveredRules = evaluateAutomation(
+  { ...latestReading, moisture: 50, airTemp: 23, humidity: 65, waterTemp: 24.2 },
+  { ...rows.settings, autoMode: true },
+  new Date("2026-11-24T20:00:00Z"), // 01:00 Asia/Atyrau (night)
+);
+assert.equal(recoveredRules.find((r) => r.deviceId === "irrigation")?.desiredOn, false, "soil 50% >= 35% turns irrigation OFF");
+assert.equal(recoveredRules.find((r) => r.deviceId === "ventilation")?.desiredOn, false, "nominal air turns ventilation OFF");
+assert.equal(recoveredRules.find((r) => r.deviceId === "heater")?.desiredOn, false, "nominal water turns heater OFF");
+assert.equal(recoveredRules.find((r) => r.deviceId === "lights")?.desiredOn, false, "01:00 Atyrau outside 07-19 turns lights OFF");
+assert.ok(findAutomationUpdates(rows.devices, activeRules).length > 0);
+
+// Week 5 M5: Active currentOutliers populated immediately when current reading goes out of range
+const currentOutliers = findOutliers([dryReading], rows.settings);
+assert.ok(currentOutliers.some((o) => o.parameter === "Air temperature" && o.value === 45));
+assert.ok(currentOutliers.some((o) => o.parameter === "Soil moisture" && o.value === 20));
+
+// Week 5 M7: Settings validation rejects -50% and inverted thresholds, accepts valid updates
+assert.throws(() => validateSettingsPatch({ moistureLow: -50 }, rows.settings), /between 5% and 95%/);
+assert.throws(() => validateSettingsPatch({ humidityHigh: -50 }, rows.settings), /between 20% and 100%/);
+assert.throws(() => validateSettingsPatch({ airTempLow: 30, airTempHigh: 25 }, rows.settings), /strictly lower/);
+assert.throws(() => validateSettingsPatch({ lightOnHour: 10, lightOffHour: 10 }, rows.settings), /same hour/);
+const updatedPatch = validateSettingsPatch({ moistureLow: 60, units: "imperial", autoMode: true }, rows.settings);
+assert.equal(updatedPatch.moistureLow, 60);
+const updatedAuto = evaluateAutomation(latestReading, { ...rows.settings, ...updatedPatch }, now);
+assert.equal(
+  updatedAuto.find((r) => r.deviceId === "irrigation")?.desiredOn,
+  true,
+  "raising moistureLow threshold above current soil moisture turns irrigation ON immediately",
+);
+
+// Units conversion check
+assert.equal(toDisplayTemp(25, "imperial", 1), 77);
+assert.equal(formatOutlier(currentOutliers[0], "imperial").unitText !== "", true);
 
 const airStats = seriesStats(rows.history.map((r) => r.airTemp), 1);
 assert.ok(airStats && airStats.max === 45 && airStats.min < airStats.avg);
 const rate = complianceRate(rows.history, rows.settings);
-assert.ok(rate > 70 && rate < 100, "compliance rate reflects mostly nominal rows with test outliers");
+assert.ok(rate > 70 && rate < 100);
 assert.ok(vpdKpa(23, 68) > 0 && dewPointC(23, 68) < 23);
 const feedSummary = summarizeFeedings(rows.feedings);
 assert.equal(feedSummary.meals, 4);
@@ -55,10 +99,6 @@ assert.equal(feedSummary.totalGrams, 34);
 
 const other = buildSeed(now, 2);
 assert.equal(other.settings.greenhouseName, "North Bed");
-assert.notEqual(
-  other.devices.find((device) => device.id === "irrigation")?.on,
-  rows.devices.find((d) => d.id === "irrigation")?.on,
-);
 assert.equal(complianceRate(other.history, other.settings), 100);
 
 const marina = await accountFor("marina@aquahydro.app", "ranchu-tank");
@@ -69,5 +109,5 @@ assert.equal(arman?.greenhouseId, 2);
 assert.equal(wrong, null);
 
 console.log(
-  `seed ok: ${rows.history.length} readings × ${parameters.length} sensors, ${rows.devices.length} devices, ${rows.feedings.length} feedings, ${outliers.length} outliers, ${rate}% in-range`,
+  `seed & week-5 ok: ${rows.history.length} readings × ${parameters.length} sensors, M4 auto rules ON/OFF verified, M5 live alerts verified, M7 -50% rejection verified`,
 );

@@ -18,6 +18,7 @@ create table settings (
   greenhouse_name text not null,
   locale text not null,
   units text not null,
+  auto_mode boolean not null default false,
   air_temp_low numeric not null,
   air_temp_high numeric not null,
   humidity_high numeric not null,
@@ -90,13 +91,13 @@ grant select on settings, devices, readings, feedings, users to anon, authentica
 grant update on settings, devices to anon, authenticated;
 
 insert into settings (
-  id, greenhouse_name, locale, units,
+  id, greenhouse_name, locale, units, auto_mode,
   air_temp_low, air_temp_high, humidity_high, moisture_low, water_temp_target,
   ph_low, ph_high, oxygen_low, ammonia_high,
   light_on_hour, light_off_hour
 ) values
-  (1, 'AquaHydro', 'English', 'metric', 18, 28, 85, 35, 24, 6.5, 7.6, 5.5, 0.25, 7, 19),
-  (2, 'North Bed', 'English', 'metric', 16, 26, 80, 40, 22, 6.6, 7.5, 6.0, 0.20, 8, 20);
+  (1, 'AquaHydro', 'English', 'metric', false, 18, 28, 85, 35, 24, 6.5, 7.6, 5.5, 0.25, 7, 19),
+  (2, 'North Bed', 'English', 'metric', false, 16, 26, 80, 40, 22, 6.6, 7.5, 6.0, 0.20, 8, 20);
 
 insert into devices (greenhouse_id, id, name, is_on, position) values
   (1, 'irrigation', 'Irrigation', false, 1),

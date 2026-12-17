@@ -3,14 +3,17 @@ import { createClient } from "@supabase/supabase-js";
 import { ACCOUNTS } from "./accounts";
 import { DataError } from "./errors";
 import { buildSeed } from "./seed";
-import type { ControlPatch, Device, Feeding, GreenhouseRows, Reading, Settings } from "./types";
+import type { ControlPatch, Device, Feeding, GreenhouseRows, Reading, Settings, SettingsPatch, Units } from "./types";
 
 export { DataError };
+
+const fallbackAutoModes = new Map<number, boolean>();
 
 type SettingsRow = {
   greenhouse_name: string;
   locale: string;
   units: string;
+  auto_mode?: boolean | null;
   air_temp_low: number;
   air_temp_high: number;
   humidity_high: number;
@@ -70,6 +73,7 @@ function client() {
 function isMissingSchemaObject(message: string) {
   return (
     message.includes("Could not find the table") ||
+    message.includes("Could not find the") ||
     message.includes("does not exist") ||
     message.includes("schema cache")
   );
@@ -127,19 +131,40 @@ export async function updateSupabaseDevice(greenhouseId: number, deviceId: strin
   }
 }
 
-export async function updateSupabaseControls(greenhouseId: number, patch: ControlPatch) {
+export async function updateSupabaseSettings(greenhouseId: number, patch: SettingsPatch) {
   const supabase = client();
-  const payload: Record<string, number> = {};
+  const payload: Record<string, string | number | boolean> = {};
+  if (patch.greenhouseName !== undefined) payload.greenhouse_name = patch.greenhouseName;
+  if (patch.locale !== undefined) payload.locale = patch.locale;
+  if (patch.units !== undefined) payload.units = patch.units;
+  if (patch.autoMode !== undefined) {
+    payload.auto_mode = patch.autoMode;
+    fallbackAutoModes.set(greenhouseId, patch.autoMode);
+  }
+  if (patch.airTempLow !== undefined) payload.air_temp_low = patch.airTempLow;
+  if (patch.airTempHigh !== undefined) payload.air_temp_high = patch.airTempHigh;
+  if (patch.humidityHigh !== undefined) payload.humidity_high = patch.humidityHigh;
+  if (patch.moistureLow !== undefined) payload.moisture_low = patch.moistureLow;
   if (patch.waterTempTarget !== undefined) payload.water_temp_target = patch.waterTempTarget;
+  if (patch.phLow !== undefined) payload.ph_low = patch.phLow;
+  if (patch.phHigh !== undefined) payload.ph_high = patch.phHigh;
+  if (patch.oxygenLow !== undefined) payload.oxygen_low = patch.oxygenLow;
+  if (patch.ammoniaHigh !== undefined) payload.ammonia_high = patch.ammoniaHigh;
   if (patch.lightOnHour !== undefined) payload.light_on_hour = patch.lightOnHour;
   if (patch.lightOffHour !== undefined) payload.light_off_hour = patch.lightOffHour;
+
   if (Object.keys(payload).length === 0) return;
 
-  const { data, error } = await supabase
-    .from("settings")
-    .update(payload)
-    .eq("id", greenhouseId)
-    .select("id");
+  let { data, error } = await supabase.from("settings").update(payload).eq("id", greenhouseId).select("id");
+
+  if (error && "auto_mode" in payload && isMissingSchemaObject(error.message)) {
+    const withoutAuto = { ...payload };
+    delete withoutAuto.auto_mode;
+    if (Object.keys(withoutAuto).length === 0) return;
+    const retry = await supabase.from("settings").update(withoutAuto).eq("id", greenhouseId).select("id");
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     throw new DataError(
@@ -151,6 +176,10 @@ export async function updateSupabaseControls(greenhouseId: number, patch: Contro
       "Supabase blocked updating settings (missing UPDATE policy). Re-run supabase/schema.sql in the SQL Editor.",
     );
   }
+}
+
+export async function updateSupabaseControls(greenhouseId: number, patch: ControlPatch) {
+  await updateSupabaseSettings(greenhouseId, patch);
 }
 
 export async function fetchSupabase(greenhouseId: number): Promise<GreenhouseRows> {
@@ -193,10 +222,17 @@ export async function fetchSupabase(greenhouseId: number): Promise<GreenhouseRow
   }
 
   const waterTempTarget = Number(settingsRow.water_temp_target);
+  const rawUnits: Units = settingsRow.units === "imperial" ? "imperial" : "metric";
+  const autoMode =
+    settingsRow.auto_mode !== undefined && settingsRow.auto_mode !== null
+      ? Boolean(settingsRow.auto_mode)
+      : (fallbackAutoModes.get(greenhouseId) ?? false);
+
   const settings: Settings = {
     greenhouseName: settingsRow.greenhouse_name,
     locale: settingsRow.locale,
-    units: settingsRow.units,
+    units: rawUnits,
+    autoMode,
     airTempLow: Number(settingsRow.air_temp_low),
     airTempHigh: Number(settingsRow.air_temp_high),
     humidityHigh: Number(settingsRow.humidity_high),

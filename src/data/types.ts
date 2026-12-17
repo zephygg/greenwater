@@ -22,10 +22,13 @@ export type Feeding = {
   note: string;
 };
 
+export type Units = "metric" | "imperial";
+
 export type Settings = {
   greenhouseName: string;
   locale: string;
-  units: string;
+  units: Units;
+  autoMode: boolean;
   airTempLow: number;
   airTempHigh: number;
   humidityHigh: number;
@@ -39,11 +42,28 @@ export type Settings = {
   lightOffHour: number;
 };
 
-export type ControlPatch = {
+export type SettingsPatch = {
+  greenhouseName?: string;
+  locale?: string;
+  units?: Units;
+  autoMode?: boolean;
+  airTempLow?: number;
+  airTempHigh?: number;
+  humidityHigh?: number;
+  moistureLow?: number;
   waterTempTarget?: number;
+  phLow?: number;
+  phHigh?: number;
+  oxygenLow?: number;
+  ammoniaHigh?: number;
   lightOnHour?: number;
   lightOffHour?: number;
 };
+
+export type ControlPatch = Pick<
+  SettingsPatch,
+  "waterTempTarget" | "lightOnHour" | "lightOffHour" | "autoMode"
+>;
 
 export type OutlierParameter =
   | "Air temperature"
@@ -62,6 +82,12 @@ export type Outlier = {
   note: string;
 };
 
+export type AutomationRule = {
+  deviceId: string;
+  desiredOn: boolean;
+  reason: string;
+};
+
 export type Greenhouse = {
   source: "supabase" | "seed";
   settings: Settings;
@@ -70,6 +96,8 @@ export type Greenhouse = {
   history: Reading[];
   feedings: Feeding[];
   outliers: Outlier[];
+  currentOutliers: Outlier[];
+  automation: AutomationRule[];
 };
 
 export type GreenhouseRows = {
