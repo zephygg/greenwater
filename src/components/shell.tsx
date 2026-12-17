@@ -2,10 +2,20 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { Bell, Fish, LayoutDashboard, Settings, SlidersHorizontal, WifiOff, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  Bell,
+  Fish,
+  LayoutDashboard,
+  Settings,
+  SlidersHorizontal,
+  WifiOff,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { formatOutlier } from "@/lib/units";
 import { Logo } from "./logo";
 import { useGreenhouse } from "./provider";
 
@@ -21,6 +31,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data, status, offline, error, refreshing, refresh, logout } = useGreenhouse();
+  const [dismissedAlertSig, setDismissedAlertSig] = useState<string>("");
 
   useEffect(() => {
     if (status === "anonymous") router.replace("/");
@@ -73,6 +84,12 @@ export function Shell({ children }: { children: ReactNode }) {
       ? "Charts"
       : data.settings.greenhouseName;
 
+  const activeAlerts = data.currentOutliers ?? [];
+  const activeAlertSig = activeAlerts.map((a) => `${a.parameter}:${a.value}:${a.recordedAt}`).join("|");
+  const showLiveAlertBanner =
+    activeAlerts.length > 0 && !pathname.startsWith("/alerts") && dismissedAlertSig !== activeAlertSig;
+  const badgeCount = activeAlerts.length > 0 ? activeAlerts.length : data.outliers.length;
+
   return (
     <div className="min-h-dvh md:pl-60">
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-60 flex-col border-r border-border bg-[#101a15]/95 px-4 py-6 md:flex">
@@ -85,7 +102,13 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         <nav className="mt-8 flex flex-1 flex-col gap-1">
           {NAV.map((item) => (
-            <NavLink key={item.href} item={item} active={pathname.startsWith(item.href)} count={data.outliers.length} />
+            <NavLink
+              key={item.href}
+              item={item}
+              active={pathname.startsWith(item.href)}
+              count={badgeCount}
+              urgent={activeAlerts.length > 0}
+            />
           ))}
         </nav>
       </aside>
@@ -111,6 +134,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </Button>
           </div>
         </header>
+
         {offline ? (
           <div
             className="mb-3 flex items-center gap-2.5 rounded-2xl bg-[#3a2a14] px-3.5 py-2.5 text-sm text-amber ring-1 ring-amber/40"
@@ -126,6 +150,41 @@ export function Shell({ children }: { children: ReactNode }) {
             </p>
           )
         )}
+
+        {showLiveAlertBanner && (
+          <div
+            className="mb-3 flex items-start justify-between gap-3 rounded-2xl bg-[#3a2412] p-3.5 text-amber ring-1 ring-amber"
+            role="alert"
+          >
+            <Link href="/alerts" className="flex flex-1 items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs font-semibold tracking-wide uppercase">
+                  Active Greenhouse Alert ({activeAlerts.length}) — Tap to inspect
+                </p>
+                <ul className="space-y-0.5 text-xs text-[#f8e7cf]">
+                  {activeAlerts.map((item) => {
+                    const fmt = formatOutlier(item, data.settings.units);
+                    return (
+                      <li key={`${item.parameter}-${item.recordedAt}`}>
+                        <strong>{item.parameter}:</strong> {fmt.valueText} {fmt.unitText} ({fmt.noteText})
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </Link>
+            <button
+              type="button"
+              aria-label="Dismiss alert banner"
+              onClick={() => setDismissedAlertSig(activeAlertSig)}
+              className="rounded-lg p-1 text-amber/80 hover:bg-black/20 hover:text-amber"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        )}
+
         {children}
       </div>
 
@@ -145,8 +204,10 @@ export function Shell({ children }: { children: ReactNode }) {
               >
                 <Icon className="size-5" />
                 {item.label}
-                {item.href === "/alerts" && data.outliers.length > 0 && (
-                  <span className="absolute top-1 right-3 size-2 rounded-full bg-amber" />
+                {item.href === "/alerts" && badgeCount > 0 && (
+                  <span
+                    className={`absolute top-1 right-3 size-2 rounded-full bg-amber ${activeAlerts.length > 0 ? "animate-pulse" : ""}`}
+                  />
                 )}
               </Link>
             );
@@ -161,10 +222,12 @@ function NavLink({
   item,
   active,
   count,
+  urgent,
 }: {
   item: (typeof NAV)[number];
   active: boolean;
   count: number;
+  urgent: boolean;
 }) {
   const Icon = item.icon;
   return (
@@ -175,7 +238,11 @@ function NavLink({
       <Icon className="size-4" />
       <span>{item.label}</span>
       {item.href === "/alerts" && count > 0 && (
-        <span className="ml-auto rounded-full bg-amber px-1.5 text-xs font-semibold text-[#1a120d]">{count}</span>
+        <span
+          className={`ml-auto rounded-full bg-amber px-1.5 text-xs font-semibold text-[#1a120d] ${urgent ? "animate-pulse" : ""}`}
+        >
+          {count}
+        </span>
       )}
     </Link>
   );

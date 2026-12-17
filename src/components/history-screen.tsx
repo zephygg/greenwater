@@ -8,6 +8,7 @@ import { WATER_TEMP_BAND } from "@/data/ranges";
 import type { Reading } from "@/data/types";
 import { clock } from "@/lib/format";
 import { complianceRate, seriesStats, vpdKpa } from "@/lib/stats";
+import { formatTempRange, tempUnit, toDisplayTemp } from "@/lib/units";
 import { useGreenhouse } from "./provider";
 
 type Period = "day" | "week";
@@ -20,8 +21,12 @@ export function HistoryScreen() {
   if (!data) return null;
 
   const { settings } = data;
+  const { units } = settings;
+  const tUnit = tempUnit(units);
+
   const hours = period === "day" ? 24 : 24 * 7;
-  const cutoff = Date.now() - hours * 60 * 60 * 1000;
+  const newestMs = data.history.length > 0 ? new Date(data.history[data.history.length - 1].recordedAt).getTime() : Date.now();
+  const cutoff = newestMs - hours * 60 * 60 * 1000;
   const rows = data.history.filter((row) => new Date(row.recordedAt).getTime() >= cutoff);
 
   const inRangePct = complianceRate(rows, settings);
@@ -43,7 +48,7 @@ export function HistoryScreen() {
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Day is the last 24 hours. Week is the last 7 days.
+          Day shows 24 hours of samples. Week shows 7 days.
         </p>
         <Button asChild variant="ghost" size="sm">
           <Link href="/monitor">
@@ -81,7 +86,7 @@ export function HistoryScreen() {
       ) : (
         <>
           <section className="grid grid-cols-2 gap-2 rounded-3xl bg-card p-3.5 ring-1 ring-border sm:grid-cols-4">
-            <SummaryMetric label="Readings" value={`${rows.length}`} sub={period === "day" ? "Last 24h" : "Last 7d"} />
+            <SummaryMetric label="Readings" value={`${rows.length}`} sub={period === "day" ? "24h window" : "7d window"} />
             <SummaryMetric label="In-range rate" value={`${inRangePct}%`} sub="All 8 parameters" />
             <SummaryMetric label="Mean VPD" value={`${(avgVpd ?? 0).toFixed(2)} kPa`} sub="Canopy balance" />
             <SummaryMetric label="Peak light" value={`${peakLight ?? 0} klux`} sub="Daylight max" />
@@ -91,14 +96,14 @@ export function HistoryScreen() {
             <>
               <ChartCard
                 title="Air temperature"
-                unit="°C"
+                unit={tUnit}
                 rows={rows}
-                pick={(row) => row.airTemp}
-                min={15}
-                max={50}
+                pick={(row) => toDisplayTemp(row.airTemp, units, 1)}
+                min={toDisplayTemp(15, units, 0)}
+                max={toDisplayTemp(50, units, 0)}
                 digits={1}
                 color="#4fb3a9"
-                safeRange={`${settings.airTempLow}–${settings.airTempHigh} °C`}
+                safeRange={formatTempRange(settings.airTempLow, settings.airTempHigh, units)}
                 warn={(row) => row.airTemp < settings.airTempLow || row.airTemp > settings.airTempHigh}
               />
               <ChartCard
@@ -118,7 +123,7 @@ export function HistoryScreen() {
                 unit="%"
                 rows={rows}
                 pick={(row) => row.moisture}
-                min={25}
+                min={20}
                 max={80}
                 digits={0}
                 color="#9ed968"
@@ -132,14 +137,14 @@ export function HistoryScreen() {
             <>
               <ChartCard
                 title="Tank water temperature"
-                unit="°C"
+                unit={tUnit}
                 rows={rows}
-                pick={(row) => row.waterTemp}
-                min={18}
-                max={30}
+                pick={(row) => toDisplayTemp(row.waterTemp, units, 1)}
+                min={toDisplayTemp(18, units, 0)}
+                max={toDisplayTemp(30, units, 0)}
                 digits={1}
                 color="#4fb3a9"
-                safeRange={`${waterLow}–${waterHigh} °C`}
+                safeRange={formatTempRange(waterLow, waterHigh, units)}
                 warn={(row) => row.waterTemp < waterLow || row.waterTemp > waterHigh}
               />
               <ChartCard
@@ -185,24 +190,24 @@ export function HistoryScreen() {
             <table className="w-full min-w-[540px] text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-muted-foreground">
-                  <th className="px-4 py-2.5 font-medium">Time</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Air</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Hum</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Soil</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Water</th>
+                  <th className="px-4 py-2.5 font-medium">Time (Atyrau)</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Air ({tUnit})</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Hum (%)</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Soil (%)</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Water ({tUnit})</th>
                   <th className="px-3 py-2.5 text-right font-medium">pH</th>
-                  <th className="px-3 py-2.5 text-right font-medium">O₂</th>
-                  <th className="px-4 py-2.5 text-right font-medium">NH₃</th>
+                  <th className="px-3 py-2.5 text-right font-medium">O₂ (mg/L)</th>
+                  <th className="px-4 py-2.5 text-right font-medium">NH₃ (mg/L)</th>
                 </tr>
               </thead>
               <tbody>
                 {[...rows].reverse().map((row) => (
                   <tr key={row.recordedAt} className="border-b border-border last:border-b-0">
                     <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{clock(row.recordedAt)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{row.airTemp.toFixed(1)} °C</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{row.humidity.toFixed(0)}%</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{row.moisture.toFixed(0)}%</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{row.waterTemp.toFixed(1)} °C</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{toDisplayTemp(row.airTemp, units, 1).toFixed(1)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{row.humidity.toFixed(0)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{row.moisture.toFixed(0)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{toDisplayTemp(row.waterTemp, units, 1).toFixed(1)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{row.waterPh.toFixed(2)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{row.dissolvedOxygen.toFixed(1)}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{row.ammonia.toFixed(2)}</td>
@@ -275,6 +280,7 @@ function ChartCard({
   const height = 96;
   const values = rows.map(pick);
   const stats = seriesStats(values, digits);
+  const mid = Number(((max + min) / 2).toFixed(digits));
   const points = rows.map((row, index) => {
     const val = Math.min(max, Math.max(min, pick(row)));
     const x = rows.length === 1 ? width / 2 : (index / (rows.length - 1)) * width;
@@ -285,12 +291,17 @@ function ChartCard({
     .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x.toFixed(1)} ${point.y.toFixed(1)}`)
     .join(" ");
   const last = values[values.length - 1];
+  const firstLabel = clock(rows[0].recordedAt);
+  const midLabel = clock(rows[Math.floor(rows.length / 2)].recordedAt);
+  const lastLabel = clock(rows[rows.length - 1].recordedAt);
 
   return (
     <section className="rounded-3xl bg-card p-4 ring-1 ring-border">
       <div className="flex items-baseline justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold">{title}</h2>
+          <h2 className="text-sm font-semibold">
+            {title} <span className="font-normal text-muted-foreground">({unit})</span>
+          </h2>
           <p className="text-[11px] text-muted-foreground">Safe range: {safeRange}</p>
         </div>
         <p className="font-display text-2xl tabular-nums">
@@ -298,21 +309,36 @@ function ChartCard({
           <span className="ml-1 font-sans text-sm text-muted-foreground">{unit}</span>
         </p>
       </div>
-      <div className="mt-2 flex items-center gap-2">
-        <div className="flex h-20 flex-col justify-between text-[10px] text-muted-foreground tabular-nums">
-          <span>{max}</span>
-          <span>{min}</span>
+      <div className="mt-2.5 flex items-center gap-2">
+        <div className="flex h-24 w-14 shrink-0 flex-col justify-between text-right text-[10px] text-muted-foreground tabular-nums">
+          <span>
+            {max} {unit}
+          </span>
+          <span>
+            {mid} {unit}
+          </span>
+          <span>
+            {min} {unit}
+          </span>
         </div>
-        <svg viewBox={`0 0 ${width} ${height}`} className="h-auto flex-1" role="img" aria-label={`${title} chart`}>
-          <line x1="0" y1="6" x2={width} y2="6" stroke="#2a3d32" strokeDasharray="3 3" strokeWidth="1" />
-          <line x1="0" y1={height - 6} x2={width} y2={height - 6} stroke="#2a3d32" strokeDasharray="3 3" strokeWidth="1" />
-          <path d={path} fill="none" stroke={color} strokeWidth="2" />
-          {points
-            .filter((point) => point.flagged)
-            .map((point) => (
-              <circle key={point.at} cx={point.x} cy={point.y} r="3.5" fill="#e8a33d" />
-            ))}
-        </svg>
+        <div className="min-w-0 flex-1">
+          <svg viewBox={`0 0 ${width} ${height}`} className="h-24 w-full" role="img" aria-label={`${title} chart`}>
+            <line x1="0" y1="6" x2={width} y2="6" stroke="#2a3d32" strokeDasharray="3 3" strokeWidth="1" />
+            <line x1="0" y1={height / 2} x2={width} y2={height / 2} stroke="#2a3d32" strokeDasharray="2 4" strokeWidth="1" />
+            <line x1="0" y1={height - 6} x2={width} y2={height - 6} stroke="#2a3d32" strokeDasharray="3 3" strokeWidth="1" />
+            <path d={path} fill="none" stroke={color} strokeWidth="2" />
+            {points
+              .filter((point) => point.flagged)
+              .map((point) => (
+                <circle key={point.at} cx={point.x} cy={point.y} r="3.5" fill="#e8a33d" />
+              ))}
+          </svg>
+        </div>
+      </div>
+      <div className="mt-1 flex justify-between pl-16 text-[10px] text-muted-foreground tabular-nums">
+        <span>{firstLabel}</span>
+        <span>{midLabel}</span>
+        <span>{lastLabel}</span>
       </div>
       {stats && (
         <div className="mt-2.5 grid grid-cols-4 gap-2 border-t border-border pt-2.5 text-center text-xs">

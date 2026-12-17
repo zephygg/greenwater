@@ -2,12 +2,13 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Activity, Droplets, FlaskConical, Gauge, Sprout, SunMedium, Thermometer, Waves } from "lucide-react";
+import { Activity, Bot, Droplets, FlaskConical, Gauge, Sprout, SunMedium, Thermometer, Waves } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { WATER_TEMP_BAND } from "@/data/ranges";
 import type { Reading } from "@/data/types";
 import { clock, shift, ZONE_LABEL } from "@/lib/format";
 import { complianceRate, countReadingWarnings, dewPointC, seriesStats, vpdKpa } from "@/lib/stats";
+import { formatTempRange, tempUnit, toDisplayTemp } from "@/lib/units";
 import { useGreenhouse } from "./provider";
 
 type TrendMetric = "air" | "water" | "oxygen";
@@ -18,6 +19,8 @@ export function MonitorScreen() {
   if (!data) return null;
 
   const { current, history, settings, devices, source } = data;
+  const { units } = settings;
+  const tUnit = tempUnit(units);
   const earlier = history[history.length - 2];
 
   const waterLow = Number((settings.waterTempTarget - WATER_TEMP_BAND).toFixed(1));
@@ -26,40 +29,47 @@ export function MonitorScreen() {
   const activeDevices = devices.filter((device) => device.on).length;
   const inRangePct = complianceRate(history, settings);
   const currentVpd = vpdKpa(current.airTemp, current.humidity);
-  const currentDew = dewPointC(current.airTemp, current.humidity);
+  const currentDew = toDisplayTemp(dewPointC(current.airTemp, current.humidity), units, 1);
 
-  const airStats = seriesStats(history.map((r) => r.airTemp), 1);
+  const airSeries = history.map((r) => toDisplayTemp(r.airTemp, units, 1));
+  const waterSeries = history.map((r) => toDisplayTemp(r.waterTemp, units, 1));
+  const airStats = seriesStats(airSeries, 1);
   const humidityStats = seriesStats(history.map((r) => r.humidity), 0);
   const moistureStats = seriesStats(history.map((r) => r.moisture), 0);
   const lightStats = seriesStats(history.map((r) => r.light), 0);
-  const waterStats = seriesStats(history.map((r) => r.waterTemp), 1);
+  const waterStats = seriesStats(waterSeries, 1);
   const phStats = seriesStats(history.map((r) => r.waterPh), 2);
   const oxygenStats = seriesStats(history.map((r) => r.dissolvedOxygen), 1);
   const ammoniaStats = seriesStats(history.map((r) => r.ammonia), 2);
 
+  const curAir = toDisplayTemp(current.airTemp, units, 1);
+  const prevAir = earlier ? toDisplayTemp(earlier.airTemp, units, 1) : undefined;
+  const curWater = toDisplayTemp(current.waterTemp, units, 1);
+  const prevWater = earlier ? toDisplayTemp(earlier.waterTemp, units, 1) : undefined;
+
   const trendConfig = {
     air: {
-      title: "Air temperature, last 8 days",
-      unit: "°C",
+      title: `Air temperature (${tUnit}), last 8 days`,
+      unit: tUnit,
       color: "#4fb3a9",
-      min: 15,
-      max: 50,
+      min: toDisplayTemp(15, units, 0),
+      max: toDisplayTemp(50, units, 0),
       stats: airStats,
-      pick: (row: Reading) => row.airTemp,
+      pick: (row: Reading) => toDisplayTemp(row.airTemp, units, 1),
       warn: (row: Reading) => row.airTemp < settings.airTempLow || row.airTemp > settings.airTempHigh,
     },
     water: {
-      title: "Tank water temperature, last 8 days",
-      unit: "°C",
+      title: `Tank water temperature (${tUnit}), last 8 days`,
+      unit: tUnit,
       color: "#7ca9e0",
-      min: 18,
-      max: 30,
+      min: toDisplayTemp(18, units, 0),
+      max: toDisplayTemp(30, units, 0),
       stats: waterStats,
-      pick: (row: Reading) => row.waterTemp,
+      pick: (row: Reading) => toDisplayTemp(row.waterTemp, units, 1),
       warn: (row: Reading) => row.waterTemp < waterLow || row.waterTemp > waterHigh,
     },
     oxygen: {
-      title: "Dissolved oxygen, last 8 days",
+      title: "Dissolved oxygen (mg/L), last 8 days",
       unit: "mg/L",
       color: "#9ed968",
       min: 4,
@@ -78,21 +88,42 @@ export function MonitorScreen() {
         <p className="text-sm text-muted-foreground">
           {offline ? `Last synced ${clock(current.recordedAt)}` : `Updated ${clock(current.recordedAt)}`} · {ZONE_LABEL}
         </p>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs ring-1 ring-border">
-          <span className={`size-2 rounded-full ${offline || activeWarnings > 0 ? "bg-amber" : "bg-leaf"}`} />
-          {offline
-            ? "Offline · sync paused"
-            : activeWarnings > 0
-              ? `${activeWarnings} sensor${activeWarnings > 1 ? "s" : ""} out of range`
-              : "All 8 sensors nominal"}
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Link
+            href="/devices"
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ring-1 ${
+              settings.autoMode
+                ? "bg-primary/15 text-primary ring-primary/40"
+                : "bg-card text-muted-foreground ring-border"
+            }`}
+          >
+            <Bot className="size-3.5" />
+            {settings.autoMode ? "Auto mode" : "Manual mode"}
+          </Link>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs ring-1 ring-border">
+            <span className={`size-2 rounded-full ${offline || activeWarnings > 0 ? "bg-amber" : "bg-leaf"}`} />
+            {offline
+              ? "Offline · sync paused"
+              : activeWarnings > 0
+                ? `${activeWarnings} sensor${activeWarnings > 1 ? "s" : ""} out of range`
+                : "All 8 sensors nominal"}
+          </span>
+        </div>
       </div>
 
       <section className="grid grid-cols-2 gap-2 rounded-3xl bg-card p-3.5 ring-1 ring-border sm:grid-cols-4">
         <MiniStat label="8d in-range" value={`${inRangePct}%`} sub={`${history.length} samples`} />
-        <MiniStat label="Active switches" value={`${activeDevices} / ${devices.length}`} sub="Devices on" />
+        <MiniStat
+          label="Active switches"
+          value={`${activeDevices} / ${devices.length}`}
+          sub={settings.autoMode ? "Driven by Auto rules" : "Manual switches"}
+        />
         <MiniStat label="Vapor deficit" value={`${currentVpd.toFixed(2)} kPa`} sub="Ideal 0.6–1.2" />
-        <MiniStat label="Dew point" value={`${currentDew.toFixed(1)} °C`} sub={`Source: ${source === "supabase" ? "Supabase" : "Sample"}`} />
+        <MiniStat
+          label="Dew point"
+          value={`${currentDew.toFixed(1)} ${tUnit}`}
+          sub={`Source: ${source === "supabase" ? "Supabase" : "Sample"}`}
+        />
       </section>
 
       <div className="space-y-2">
@@ -103,13 +134,13 @@ export function MonitorScreen() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Tile
             label="Air"
-            value={current.airTemp.toFixed(1)}
-            unit="°C"
+            value={curAir.toFixed(1)}
+            unit={tUnit}
             tint="#9ed968"
             icon={<Thermometer className="size-3.5" />}
             warn={current.airTemp < settings.airTempLow || current.airTemp > settings.airTempHigh}
-            delta={shift(current.airTemp, earlier?.airTemp)}
-            sub={airStats ? `Avg ${airStats.avg} · ${settings.airTempLow}–${settings.airTempHigh} °C` : undefined}
+            delta={shift(curAir, prevAir)}
+            sub={airStats ? `Avg ${airStats.avg} · ${formatTempRange(settings.airTempLow, settings.airTempHigh, units)}` : undefined}
           />
           <Tile
             label="Humidity"
@@ -146,18 +177,20 @@ export function MonitorScreen() {
       <div className="space-y-2">
         <div className="flex items-baseline justify-between">
           <h2 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">Ranchu Tank & Water Loop</h2>
-          <span className="text-xs text-muted-foreground">Target {settings.waterTempTarget} °C</span>
+          <span className="text-xs text-muted-foreground">
+            Target {toDisplayTemp(settings.waterTempTarget, units, 1)} {tUnit}
+          </span>
         </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Tile
             label="Water"
-            value={current.waterTemp.toFixed(1)}
-            unit="°C"
+            value={curWater.toFixed(1)}
+            unit={tUnit}
             tint="#4fb3a9"
             icon={<Waves className="size-3.5" />}
             warn={current.waterTemp < waterLow || current.waterTemp > waterHigh}
-            delta={shift(current.waterTemp, earlier?.waterTemp)}
-            sub={waterStats ? `Avg ${waterStats.avg} · ${waterLow}–${waterHigh} °C` : undefined}
+            delta={shift(curWater, prevWater)}
+            sub={waterStats ? `Avg ${waterStats.avg} · ${formatTempRange(waterLow, waterHigh, units)}` : undefined}
           />
           <Tile
             label="Water pH"
@@ -253,7 +286,7 @@ export function MonitorScreen() {
 
       <p className="text-xs leading-relaxed text-muted-foreground">
         {source === "supabase"
-          ? "Live mode: numbers poll Supabase every 3 seconds. Edit the newest row in Table Editor and watch the tiles update automatically."
+          ? "Live mode: numbers poll Supabase every 3 seconds. Edit the newest row in Table Editor and watch tiles, alerts, and automatic devices react."
           : "Sample mode: showing this account’s built-in greenhouse. Add Supabase keys in .env.local to sync with the console."}
       </p>
     </div>

@@ -2,12 +2,13 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "./logo";
 import { useGreenhouse } from "./provider";
 
 export function LoginScreen() {
-  const { status, error: loadError, login } = useGreenhouse();
+  const { status, offline, error: loadError, login } = useGreenhouse();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -49,6 +50,12 @@ export function LoginScreen() {
         </p>
       </div>
       <form onSubmit={onSubmit} className="rounded-3xl bg-card p-5 ring-1 ring-border">
+        {offline && (
+          <div className="mb-3 flex items-center gap-2 rounded-2xl bg-[#3a2a14] px-3 py-2 text-xs text-amber ring-1 ring-amber/40">
+            <WifiOff className="size-4 shrink-0" />
+            <span>No internet connection — turn on Wi-Fi or mobile data. Will reconnect automatically.</span>
+          </div>
+        )}
         <label className="block text-xs text-muted-foreground" htmlFor="email">
           Email
         </label>
@@ -71,7 +78,7 @@ export function LoginScreen() {
           onChange={(event) => setPassword(event.target.value)}
           className="mt-2 w-full rounded-xl bg-background px-3 py-2 text-sm ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
-        {(error || loadError) && <p className="mt-3 text-sm text-amber">{error || loadError}</p>}
+        {(error || (!offline && loadError)) && <p className="mt-3 text-sm text-amber">{error || loadError}</p>}
         <Button type="submit" className="mt-5 w-full" disabled={pending || status === "loading"}>
           {pending ? "Checking…" : "Sign in"}
         </Button>

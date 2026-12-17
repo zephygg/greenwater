@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clock, Droplets, Fan, Minus, Plus, SunMedium, Thermometer, Wheat, type LucideIcon } from "lucide-react";
+import { Bot, Clock, Droplets, Fan, Hand, Minus, Plus, SunMedium, Thermometer, Wheat, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { tempUnit, toDisplayTemp } from "@/lib/units";
 import { ZONE } from "@/lib/zone";
 import { useGreenhouse } from "./provider";
 
@@ -41,7 +42,7 @@ function currentZoneHour() {
 }
 
 export function DevicesScreen() {
-  const { data, toggleDevice, updateControls } = useGreenhouse();
+  const { data, toggleDevice, updateControls, setAutoMode } = useGreenhouse();
   const [pending, setPending] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -65,16 +66,34 @@ export function DevicesScreen() {
 
   if (!data) return null;
 
-  const { settings, current } = data;
+  const { settings, current, automation } = data;
+  const { units, autoMode } = settings;
+  const tUnit = tempUnit(units);
   const activeCount = data.devices.filter((device) => device.on).length;
   const duration = photoperiodHours(onHourDraft, offHourDraft);
   const inLightWindow = isHourInSchedule(currentZoneHour(), settings.lightOnHour, settings.lightOffHour);
   const heaterDirty = Math.abs(targetDraft - settings.waterTempTarget) >= 0.01;
   const scheduleDirty = onHourDraft !== settings.lightOnHour || offHourDraft !== settings.lightOffHour;
 
+  const ruleMap = new Map(automation.map((r) => [r.deviceId, r]));
+
   function markSaved(key: string) {
     setSaved(key);
     window.setTimeout(() => setSaved((prev) => (prev === key ? null : prev)), 2200);
+  }
+
+  async function onModePick(nextAuto: boolean) {
+    if (nextAuto === autoMode) return;
+    setPending("mode");
+    setProblem(null);
+    try {
+      await setAutoMode(nextAuto);
+      markSaved("mode");
+    } catch (caught) {
+      setProblem(caught instanceof Error ? caught.message : "Could not switch operating mode.");
+    } finally {
+      setPending(null);
+    }
   }
 
   async function onToggle(id: string, on: boolean) {
@@ -129,7 +148,7 @@ export function DevicesScreen() {
   const tankDiff = current.waterTemp - settings.waterTempTarget;
   const heaterDevice = data.devices.find((d) => d.id === "heater");
   const heaterStatus =
-    Math.abs(tankDiff) <= 0.4
+    Math.abs(tankDiff) <= 0.3
       ? "Tank at target"
       : tankDiff < 0
         ? heaterDevice?.on
@@ -139,14 +158,53 @@ export function DevicesScreen() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          Toggle switches, set the water heater thermostat, and schedule grow lights.
-        </p>
-        <span className="rounded-full bg-card px-3 py-1 text-xs font-medium ring-1 ring-border tabular-nums">
-          {activeCount} of {data.devices.length} on
-        </span>
-      </div>
+      {/* M4 Manual / Automatic Mode Switch Card */}
+      <section className="rounded-3xl bg-card p-4 ring-1 ring-border">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold">Operating mode</h2>
+              {saved === "mode" && <span className="text-xs text-leaf">Saved</span>}
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {autoMode
+                ? "Automatic: rules turn Irrigation, Ventilation, Lights & Heater on and off from live sensors."
+                : "Manual: tap any switch below to control greenhouse actuators directly."}
+            </p>
+          </div>
+          <span className="rounded-full bg-background px-3 py-1 text-xs font-medium ring-1 ring-border tabular-nums">
+            {activeCount} of {data.devices.length} on
+          </span>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={pending === "mode"}
+            onClick={() => void onModePick(false)}
+            className={`flex items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-xs font-semibold ring-1 transition ${
+              !autoMode
+                ? "bg-primary text-primary-foreground ring-primary"
+                : "bg-background text-muted-foreground ring-border hover:text-foreground"
+            }`}
+          >
+            <Hand className="size-3.5" /> Manual
+          </button>
+          <button
+            type="button"
+            disabled={pending === "mode"}
+            onClick={() => void onModePick(true)}
+            className={`flex items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-xs font-semibold ring-1 transition ${
+              autoMode
+                ? "bg-primary text-primary-foreground ring-primary"
+                : "bg-background text-muted-foreground ring-border hover:text-foreground"
+            }`}
+          >
+            <Bot className="size-3.5" /> Automatic
+          </button>
+        </div>
+      </section>
+
       {problem && <p className="rounded-2xl bg-[#3a2a14] px-3 py-2 text-sm text-amber">{problem}</p>}
       {data.devices.length === 0 && (
         <p className="rounded-3xl bg-card p-4 text-sm ring-1 ring-border">No devices are stored yet.</p>
@@ -156,8 +214,12 @@ export function DevicesScreen() {
           const Icon = ICONS[device.id] ?? Fan;
           const isHeater = device.id === "heater";
           const isLights = device.id === "lights";
-          const subtitle = isHeater
-            ? `Target ${settings.waterTempTarget.toFixed(1)} °C · Tank ${current.waterTemp.toFixed(1)} °C`
+          const autoRule = ruleMap.get(device.id);
+          const lockedByAuto = autoMode && Boolean(autoRule);
+          const setpointEnabled = device.on || autoMode;
+
+          const baseSubtitle = isHeater
+            ? `Target ${toDisplayTemp(settings.waterTempTarget, units, 1)} ${tUnit} · Tank ${toDisplayTemp(current.waterTemp, units, 1)} ${tUnit}`
             : isLights
               ? `${padHour(settings.lightOnHour)}–${padHour(settings.lightOffHour)} (${photoperiodHours(settings.lightOnHour, settings.lightOffHour)}h/day)`
               : null;
@@ -169,18 +231,32 @@ export function DevicesScreen() {
             >
               <button
                 type="button"
-                disabled={pending === device.id}
+                disabled={pending === device.id || lockedByAuto}
                 onClick={() => void onToggle(device.id, device.on)}
-                className="flex w-full items-center gap-3 px-4 py-3 text-left disabled:opacity-60"
+                className="flex w-full items-center gap-3 px-4 py-3 text-left disabled:cursor-default"
               >
                 <span
                   className={`grid size-10 shrink-0 place-items-center rounded-2xl ${device.on ? "bg-primary/20 text-primary" : "bg-accent text-muted-foreground"}`}
                 >
                   <Icon className="size-4" />
                 </span>
-                <span className="min-w-0">
-                  <span className="block font-medium">{device.name}</span>
-                  {subtitle && <span className="block text-xs text-muted-foreground tabular-nums">{subtitle}</span>}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="font-medium">{device.name}</span>
+                    {lockedByAuto && (
+                      <span className="rounded-md bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                        Auto
+                      </span>
+                    )}
+                  </span>
+                  {baseSubtitle && (
+                    <span className="block text-xs text-muted-foreground tabular-nums">{baseSubtitle}</span>
+                  )}
+                  {autoRule && (
+                    <span className={`mt-0.5 block text-[11px] ${autoMode ? "text-leaf" : "text-muted-foreground"}`}>
+                      {autoMode ? autoRule.reason : `Auto rule preview: ${autoRule.reason}`}
+                    </span>
+                  )}
                 </span>
                 <span className="ml-auto flex shrink-0 items-center gap-2">
                   {saved === device.id && <span className="text-xs text-leaf">Saved</span>}
@@ -194,22 +270,22 @@ export function DevicesScreen() {
 
               {isHeater && (
                 <div
-                  className={`space-y-2.5 border-t border-border px-4 py-3 transition ${device.on ? "" : "opacity-50 grayscale"}`}
+                  className={`space-y-2.5 border-t border-border px-4 py-3 transition ${setpointEnabled ? "" : "opacity-50 grayscale"}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-muted-foreground">Thermostat setpoint</span>
+                    <span className="text-muted-foreground">Thermostat setpoint (°C)</span>
                     <span className="flex items-center gap-2">
                       {saved === "heater-target" && <span className="text-leaf">Saved</span>}
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] ring-1 ${
-                          !device.on
+                          !setpointEnabled
                             ? "text-muted-foreground ring-border"
-                            : tankDiff < -0.4
+                            : tankDiff < -0.3
                               ? "text-amber ring-amber/50"
                               : "text-muted-foreground ring-border"
                         }`}
                       >
-                        {device.on ? heaterStatus : "Heater off · switch on to adjust"}
+                        {setpointEnabled ? heaterStatus : "Heater off · switch on or enable Auto"}
                       </span>
                     </span>
                   </div>
@@ -217,7 +293,7 @@ export function DevicesScreen() {
                   <div className="flex items-center gap-2.5">
                     <button
                       type="button"
-                      disabled={!device.on}
+                      disabled={!setpointEnabled}
                       aria-label="Decrease target temperature"
                       onClick={() => stepTarget(-0.5)}
                       className="grid size-8 shrink-0 place-items-center rounded-xl bg-background ring-1 ring-border hover:bg-accent disabled:pointer-events-none disabled:opacity-60"
@@ -229,15 +305,15 @@ export function DevicesScreen() {
                       min={16}
                       max={32}
                       step={0.5}
-                      disabled={!device.on}
+                      disabled={!setpointEnabled}
                       value={targetDraft}
                       onChange={(e) => setTargetDraft(Number(e.target.value))}
                       aria-label="Water heater target temperature"
-                      className={`h-1.5 flex-1 ${device.on ? "cursor-pointer accent-[#4fb3a9]" : "cursor-not-allowed accent-zinc-500"}`}
+                      className={`h-1.5 flex-1 ${setpointEnabled ? "cursor-pointer accent-[#4fb3a9]" : "cursor-not-allowed accent-zinc-500"}`}
                     />
                     <button
                       type="button"
-                      disabled={!device.on}
+                      disabled={!setpointEnabled}
                       aria-label="Increase target temperature"
                       onClick={() => stepTarget(0.5)}
                       className="grid size-8 shrink-0 place-items-center rounded-xl bg-background ring-1 ring-border hover:bg-accent disabled:pointer-events-none disabled:opacity-60"
@@ -245,15 +321,15 @@ export function DevicesScreen() {
                       <Plus className="size-3.5" />
                     </button>
                     <span
-                      className={`font-display w-16 text-right text-lg tabular-nums ${device.on ? "" : "text-muted-foreground"}`}
+                      className={`font-display w-20 text-right text-lg tabular-nums ${setpointEnabled ? "" : "text-muted-foreground"}`}
                     >
-                      {targetDraft.toFixed(1)} °C
+                      {toDisplayTemp(targetDraft, units, 1)} {tUnit}
                     </span>
                     <Button
                       type="button"
                       size="sm"
-                      variant={device.on && heaterDirty ? "default" : "outline"}
-                      disabled={!device.on || !heaterDirty || pending === "heater-target"}
+                      variant={setpointEnabled && heaterDirty ? "default" : "outline"}
+                      disabled={!setpointEnabled || !heaterDirty || pending === "heater-target"}
                       onClick={() => void saveHeaterTarget()}
                     >
                       {pending === "heater-target" ? "…" : "Set"}
@@ -264,7 +340,7 @@ export function DevicesScreen() {
 
               {isLights && (
                 <div
-                  className={`space-y-2.5 border-t border-border px-4 py-3 transition ${device.on ? "" : "opacity-50 grayscale"}`}
+                  className={`space-y-2.5 border-t border-border px-4 py-3 transition ${setpointEnabled ? "" : "opacity-50 grayscale"}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -274,11 +350,13 @@ export function DevicesScreen() {
                       {saved === "light-schedule" && <span className="text-leaf">Saved</span>}
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] ring-1 ${
-                          device.on && inLightWindow ? "text-leaf ring-leaf/40" : "text-muted-foreground ring-border"
+                          setpointEnabled && inLightWindow
+                            ? "text-leaf ring-leaf/40"
+                            : "text-muted-foreground ring-border"
                         }`}
                       >
-                        {!device.on
-                          ? "Lights off · switch on to adjust"
+                        {!setpointEnabled
+                          ? "Lights off · switch on or enable Auto"
                           : inLightWindow
                             ? "Scheduled ON now"
                             : "Scheduled OFF now"}
@@ -290,7 +368,7 @@ export function DevicesScreen() {
                     <label className="text-[11px] text-muted-foreground">
                       Turn on
                       <select
-                        disabled={!device.on}
+                        disabled={!setpointEnabled}
                         value={onHourDraft}
                         onChange={(e) => setOnHourDraft(Number(e.target.value))}
                         className="mt-1 block w-full rounded-xl bg-background px-2.5 py-1.5 text-xs text-foreground ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-muted-foreground"
@@ -305,7 +383,7 @@ export function DevicesScreen() {
                     <label className="text-[11px] text-muted-foreground">
                       Turn off
                       <select
-                        disabled={!device.on}
+                        disabled={!setpointEnabled}
                         value={offHourDraft}
                         onChange={(e) => setOffHourDraft(Number(e.target.value))}
                         className="mt-1 block w-full rounded-xl bg-background px-2.5 py-1.5 text-xs text-foreground ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-muted-foreground"
@@ -320,8 +398,8 @@ export function DevicesScreen() {
                     <Button
                       type="button"
                       size="sm"
-                      variant={device.on && scheduleDirty ? "default" : "outline"}
-                      disabled={!device.on || !scheduleDirty || pending === "light-schedule"}
+                      variant={setpointEnabled && scheduleDirty ? "default" : "outline"}
+                      disabled={!setpointEnabled || !scheduleDirty || pending === "light-schedule"}
                       onClick={() => void saveLightSchedule()}
                     >
                       {pending === "light-schedule" ? "…" : "Save"}
@@ -341,9 +419,9 @@ export function DevicesScreen() {
                         <button
                           key={label}
                           type="button"
-                          disabled={!device.on || pending === "light-schedule"}
+                          disabled={!setpointEnabled || pending === "light-schedule"}
                           onClick={() => void saveLightSchedule(onH, offH)}
-                          className={`rounded-lg px-2 py-1 text-[11px] ring-1 transition disabled:pointer-events-none ${activePreset && device.on ? "bg-accent text-foreground ring-primary/50" : "bg-background text-muted-foreground ring-border hover:text-foreground"}`}
+                          className={`rounded-lg px-2 py-1 text-[11px] ring-1 transition disabled:pointer-events-none ${activePreset && setpointEnabled ? "bg-accent text-foreground ring-primary/50" : "bg-background text-muted-foreground ring-border hover:text-foreground"}`}
                         >
                           {label}
                         </button>
@@ -358,8 +436,8 @@ export function DevicesScreen() {
       </ul>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {data.source === "supabase"
-          ? "Switches, heater target, and light schedule sync directly with Supabase (devices and settings tables)."
-          : "Sample mode: switches, heater target, and light schedule save locally in the running app."}
+          ? "Operating mode, switches, heater target, and light schedule sync directly with Supabase."
+          : "Sample mode: mode, switches, heater target, and light schedule save in the running server."}
       </p>
     </div>
   );
