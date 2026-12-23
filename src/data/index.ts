@@ -2,19 +2,27 @@ import "server-only";
 import { accountFor, passwordMatches } from "./accounts";
 import { assemble } from "./assemble";
 import { evaluateAutomation, findAutomationUpdates } from "./automation";
-import { loadMemory, setMemoryDevice, setMemorySettings } from "./memory";
+import {
+  addMemoryFeeding,
+  loadMemory,
+  removeLatestMemoryFeeding,
+  setMemoryDevice,
+  setMemorySettings,
+} from "./memory";
 import {
   DataError,
+  deleteLatestSupabaseFeeding,
   fetchAccount,
   fetchSupabase,
+  insertSupabaseFeeding,
   isSupabaseConfigured,
   updateSupabaseDevice,
   updateSupabaseSettings,
 } from "./supabase";
 import type { ControlPatch, Greenhouse, GreenhouseRows, SettingsPatch } from "./types";
-import { validateSettingsPatch } from "./validation";
+import { validateFeedingInput, validateSettingsPatch } from "./validation";
 
-export { DataError, validateSettingsPatch };
+export { DataError, validateFeedingInput, validateSettingsPatch };
 
 export type SignedIn = { email: string; name: string; greenhouseId: number };
 
@@ -103,4 +111,36 @@ export async function setSettings(greenhouseId: number, raw: SettingsPatch): Pro
 
 export async function setControls(greenhouseId: number, raw: ControlPatch): Promise<Greenhouse> {
   return setSettings(greenhouseId, raw);
+}
+
+/** Logs a validated fish feeding meal (Week 6 Care extra feature). */
+export async function addFeeding(
+  greenhouseId: number,
+  raw: { grams?: unknown; note?: unknown },
+): Promise<Greenhouse> {
+  let clean: { grams: number; note: string };
+  try {
+    clean = validateFeedingInput(raw);
+  } catch (caught) {
+    throw new DataError(caught instanceof Error ? caught.message : "Invalid feeding input.");
+  }
+
+  if (!isSupabaseConfigured()) {
+    addMemoryFeeding(greenhouseId, clean.grams, clean.note);
+    return loadGreenhouse(greenhouseId);
+  }
+
+  await insertSupabaseFeeding(greenhouseId, clean.grams, clean.note);
+  return loadGreenhouse(greenhouseId);
+}
+
+/** Removes the most recent feeding row so demos or mistakes can be undone cleanly. */
+export async function undoLatestFeeding(greenhouseId: number): Promise<Greenhouse> {
+  if (!isSupabaseConfigured()) {
+    removeLatestMemoryFeeding(greenhouseId);
+    return loadGreenhouse(greenhouseId);
+  }
+
+  await deleteLatestSupabaseFeeding(greenhouseId);
+  return loadGreenhouse(greenhouseId);
 }

@@ -38,3 +38,22 @@ export function setMemorySettings(greenhouseId: number, patch: SettingsPatch) {
 export function setMemoryControls(greenhouseId: number, patch: ControlPatch) {
   setMemorySettings(greenhouseId, patch);
 }
+
+export function addMemoryFeeding(greenhouseId: number, grams: number, note: string) {
+  const rows = store().get(greenhouseId);
+  if (!rows) throw new DataError("That greenhouse is not in the sample.");
+  rows.feedings.push({
+    id: Date.now(),
+    fedAt: new Date().toISOString(),
+    grams,
+    note,
+  });
+}
+
+export function removeLatestMemoryFeeding(greenhouseId: number) {
+  const rows = store().get(greenhouseId);
+  if (!rows || rows.feedings.length === 0) {
+    throw new DataError("No feedings left to remove.");
+  }
+  rows.feedings.pop();
+}

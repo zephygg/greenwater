@@ -41,7 +41,7 @@ type ReadingRow = {
   ammonia?: number | null;
 };
 
-type FeedingRow = { fed_at: string; grams: number; note: string };
+type FeedingRow = { id?: number; fed_at: string; grams: number; note: string };
 
 function supabaseUrl() {
   return process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -182,6 +182,67 @@ export async function updateSupabaseControls(greenhouseId: number, patch: Contro
   await updateSupabaseSettings(greenhouseId, patch);
 }
 
+export async function insertSupabaseFeeding(greenhouseId: number, grams: number, note: string) {
+  const supabase = client();
+  const { data, error } = await supabase
+    .from("feedings")
+    .insert({
+      greenhouse_id: greenhouseId,
+      fed_at: new Date().toISOString(),
+      grams,
+      note,
+    })
+    .select("id");
+
+  if (error) {
+    throw new DataError(
+      `Supabase refused the feeding insert (${error.message}). Re-run supabase/schema.sql so feedings has INSERT permissions.`,
+    );
+  }
+  if (!data || data.length === 0) {
+    throw new DataError(
+      "Supabase blocked inserting feedings (missing INSERT policy). Re-run supabase/schema.sql in the SQL Editor.",
+    );
+  }
+}
+
+export async function deleteLatestSupabaseFeeding(greenhouseId: number) {
+  const supabase = client();
+  const { data: latest, error: selectError } = await supabase
+    .from("feedings")
+    .select("id")
+    .eq("greenhouse_id", greenhouseId)
+    .order("fed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (selectError) {
+    throw new DataError(
+      `Supabase refused reading the latest feeding (${selectError.message}). Re-run supabase/schema.sql in the SQL Editor.`,
+    );
+  }
+  if (!latest) {
+    throw new DataError("No feedings left to undo.");
+  }
+
+  const { data: deleted, error: deleteError } = await supabase
+    .from("feedings")
+    .delete()
+    .eq("id", (latest as { id: number }).id)
+    .select("id");
+
+  if (deleteError) {
+    throw new DataError(
+      `Supabase refused deleting the feeding (${deleteError.message}). Re-run supabase/schema.sql so feedings has DELETE permissions.`,
+    );
+  }
+  if (!deleted || deleted.length === 0) {
+    throw new DataError(
+      "Supabase blocked deleting feedings (missing DELETE policy). Re-run supabase/schema.sql in the SQL Editor.",
+    );
+  }
+}
+
 export async function fetchSupabase(greenhouseId: number): Promise<GreenhouseRows> {
   const supabase = client();
 
@@ -276,6 +337,7 @@ export async function fetchSupabase(greenhouseId: number): Promise<GreenhouseRow
   }
 
   const feedings: Feeding[] = ((feedingsRes.data ?? []) as FeedingRow[]).map((row) => ({
+    ...(row.id != null ? { id: Number(row.id) } : {}),
     fedAt: row.fed_at,
     grams: Number(row.grams),
     note: row.note,

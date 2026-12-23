@@ -158,3 +158,22 @@ export function validateSettingsPatch(raw: SettingsPatch, current?: Settings): S
 
   return next;
 }
+
+/**
+ * Validates interactive fish feeding logs (Week 6 extra feature) so impossible
+ * portions (<= 0 g, > 50 g, NaN) or overly long notes are rejected cleanly.
+ */
+export function validateFeedingInput(raw: { grams?: unknown; note?: unknown }): { grams: number; note: string } {
+  const grams = Number(raw.grams);
+  if (!Number.isFinite(grams) || grams < 1 || grams > 50) {
+    fail("Feeding portion must stay between 1 g and 50 g.");
+  }
+  const note = raw.note === undefined || raw.note === null ? "" : String(raw.note).trim();
+  if (note.length > 140) {
+    fail("Feeding note must be 140 characters or fewer.");
+  }
+  return {
+    grams: roundDigits(roundStep(grams, 0.5), 1),
+    note: note || "Logged from phone.",
+  };
+}

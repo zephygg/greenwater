@@ -85,10 +85,13 @@ create policy "read devices" on devices for select to anon, authenticated using 
 create policy "update devices" on devices for update to anon, authenticated using (true) with check (true);
 create policy "read readings" on readings for select to anon, authenticated using (true);
 create policy "read feedings" on feedings for select to anon, authenticated using (true);
+create policy "insert feedings" on feedings for insert to anon, authenticated with check (true);
+create policy "delete feedings" on feedings for delete to anon, authenticated using (true);
 create policy "read users" on users for select to anon, authenticated using (true);
 
 grant select on settings, devices, readings, feedings, users to anon, authenticated;
 grant update on settings, devices to anon, authenticated;
+grant insert, delete on feedings to anon, authenticated;
 
 insert into settings (
   id, greenhouse_name, locale, units, auto_mode,

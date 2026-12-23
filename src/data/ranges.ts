@@ -20,22 +20,22 @@ export function findOutliers(history: Reading[], settings: Settings): Outlier[] 
             : `Below ${settings.airTempLow} °C`,
       });
     }
-    if (row.humidity > settings.humidityHigh) {
+    if (row.humidity < 15 || row.humidity > settings.humidityHigh) {
       found.push({
         recordedAt: row.recordedAt,
         parameter: "Humidity",
         value: row.humidity,
         unit: "%",
-        note: `Above ${settings.humidityHigh}%`,
+        note: row.humidity > settings.humidityHigh ? `Above ${settings.humidityHigh}%` : "Below 15%",
       });
     }
-    if (row.moisture < settings.moistureLow) {
+    if (row.moisture < settings.moistureLow || row.moisture > 100) {
       found.push({
         recordedAt: row.recordedAt,
         parameter: "Soil moisture",
         value: row.moisture,
         unit: "%",
-        note: `Below ${settings.moistureLow}%`,
+        note: row.moisture > 100 ? "Above 100%" : `Below ${settings.moistureLow}%`,
       });
     }
     if (row.waterTemp < waterLow || row.waterTemp > waterHigh) {
@@ -65,13 +65,13 @@ export function findOutliers(history: Reading[], settings: Settings): Outlier[] 
         note: `Below ${settings.oxygenLow} mg/L`,
       });
     }
-    if (row.ammonia > settings.ammoniaHigh) {
+    if (row.ammonia < 0 || row.ammonia > settings.ammoniaHigh) {
       found.push({
         recordedAt: row.recordedAt,
         parameter: "Ammonia",
         value: row.ammonia,
         unit: "mg/L",
-        note: `Above ${settings.ammoniaHigh} mg/L`,
+        note: row.ammonia > settings.ammoniaHigh ? `Above ${settings.ammoniaHigh} mg/L` : "Below 0 mg/L",
       });
     }
   }

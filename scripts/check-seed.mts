@@ -3,8 +3,16 @@ import { accountFor } from "../src/data/accounts.ts";
 import { evaluateAutomation, findAutomationUpdates } from "../src/data/automation.ts";
 import { findOutliers } from "../src/data/ranges.ts";
 import { buildSeed } from "../src/data/seed.ts";
-import { validateSettingsPatch } from "../src/data/validation.ts";
-import { complianceRate, dewPointC, isReadingInRange, seriesStats, summarizeFeedings, vpdKpa } from "../src/lib/stats.ts";
+import { validateFeedingInput, validateSettingsPatch } from "../src/data/validation.ts";
+import {
+  complianceRate,
+  dewPointC,
+  evaluateLoopHealth,
+  isReadingInRange,
+  seriesStats,
+  summarizeFeedings,
+  vpdKpa,
+} from "../src/lib/stats.ts";
 import { formatOutlier, toDisplayTemp } from "../src/lib/units.ts";
 
 const now = new Date("2026-11-24T08:00:00Z"); // 13:00 Asia/Atyrau (inside 07:00-19:00 schedule)
@@ -97,6 +105,49 @@ const feedSummary = summarizeFeedings(rows.feedings);
 assert.equal(feedSummary.meals, 4);
 assert.equal(feedSummary.totalGrams, 34);
 
+// Week 6 extra feature: Feeding validation + Loop Health + extreme DB stress hardening
+assert.throws(() => validateFeedingInput({ grams: -10 }), /between 1 g and 50 g/);
+assert.throws(() => validateFeedingInput({ grams: 0 }), /between 1 g and 50 g/);
+assert.throws(() => validateFeedingInput({ grams: 200 }), /between 1 g and 50 g/);
+assert.throws(() => validateFeedingInput({ grams: Number.NaN }), /between 1 g and 50 g/);
+assert.throws(() => validateFeedingInput({ grams: 8, note: "x".repeat(141) }), /140 characters/);
+const cleanMeal = validateFeedingInput({ grams: 8.5, note: "Evening pellets" });
+assert.deepEqual(cleanMeal, { grams: 8.5, note: "Evening pellets" });
+assert.deepEqual(validateFeedingInput({ grams: 8.4 }), { grams: 8.5, note: "Logged from phone." });
+
+const nominalHealth = evaluateLoopHealth(latestReading, rows.settings, rows.feedings, now);
+assert.ok(Number.isFinite(nominalHealth.score) && nominalHealth.score === 100);
+assert.equal(nominalHealth.riskLevel, "safe");
+assert.equal(nominalHealth.gramsLast24h, 8);
+
+const extremeReading = {
+  ...latestReading,
+  airTemp: -250,
+  humidity: 150,
+  moisture: -30,
+  ammonia: 1.5,
+};
+assert.ok(Number.isFinite(vpdKpa(extremeReading.airTemp, extremeReading.humidity)), "vpdKpa resists extreme values");
+assert.ok(Number.isFinite(dewPointC(extremeReading.airTemp, extremeReading.humidity)), "dewPointC resists extreme values");
+const extremeStats = seriesStats([Number.NaN, extremeReading.airTemp, 24], 1);
+assert.ok(extremeStats && Number.isFinite(extremeStats.avg) && extremeStats.min === -250 && extremeStats.max === 24);
+const extremeOutliers = findOutliers([extremeReading], rows.settings);
+assert.ok(extremeOutliers.some((o) => o.parameter === "Air temperature"));
+assert.ok(extremeOutliers.some((o) => o.parameter === "Humidity"));
+assert.ok(extremeOutliers.some((o) => o.parameter === "Soil moisture"));
+assert.ok(extremeOutliers.some((o) => o.parameter === "Ammonia"));
+const extremeHealth = evaluateLoopHealth(extremeReading, rows.settings, rows.feedings, now);
+assert.ok(Number.isFinite(extremeHealth.score) && extremeHealth.score >= 0 && extremeHealth.score <= 100);
+assert.equal(extremeHealth.riskLevel, "high");
+
+const lowBoundOutliers = findOutliers(
+  [{ ...latestReading, humidity: 5, moisture: 120, ammonia: -0.5 }],
+  rows.settings,
+);
+assert.ok(lowBoundOutliers.some((o) => o.parameter === "Humidity" && o.note === "Below 15%"));
+assert.ok(lowBoundOutliers.some((o) => o.parameter === "Soil moisture" && o.note === "Above 100%"));
+assert.ok(lowBoundOutliers.some((o) => o.parameter === "Ammonia" && o.note === "Below 0 mg/L"));
+
 const other = buildSeed(now, 2);
 assert.equal(other.settings.greenhouseName, "North Bed");
 assert.equal(complianceRate(other.history, other.settings), 100);
@@ -109,5 +160,5 @@ assert.equal(arman?.greenhouseId, 2);
 assert.equal(wrong, null);
 
 console.log(
-  `seed & week-5 ok: ${rows.history.length} readings × ${parameters.length} sensors, M4 auto rules ON/OFF verified, M5 live alerts verified, M7 -50% rejection verified`,
+  `seed & week-6 ok: ${rows.history.length} readings × ${parameters.length} sensors, M4 auto rules, M5 alerts, M7 validation, feeding interlock & extreme stress tests verified`,
 );

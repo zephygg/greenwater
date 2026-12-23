@@ -17,9 +17,15 @@ export type Device = {
 };
 
 export type Feeding = {
+  id?: number;
   fedAt: string;
   grams: number;
   note: string;
+};
+
+export type FeedingInput = {
+  grams: number;
+  note?: string;
 };
 
 export type Units = "metric" | "imperial";
